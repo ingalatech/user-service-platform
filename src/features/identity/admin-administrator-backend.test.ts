@@ -425,11 +425,70 @@ describe('Administrator invitation HTTP lifecycle', () => {
     const event = await workerEnv.DB.prepare(
       "SELECT actor_realm,actor_id FROM identity_event WHERE type='administrator-invitation-expired'",
     ).first<{ actor_realm: string; actor_id: string }>();
-    expect(event).toEqual({ actor_realm: 'operator', actor_id: row?.created_by });
+    expect(event).toEqual({
+      actor_realm: 'operator',
+      actor_id: await digestVerificationToken(row?.created_by ?? ''),
+    });
     const audit = await workerEnv.DB.prepare(
       "SELECT actor_id FROM identity_event WHERE type='administrator-invitation-created'",
     ).first<{ actor_id: string }>();
     expect(audit?.actor_id).not.toBe('isolated-operator');
+  });
+
+  it('normalizes a legacy clear initial-invitation attribution before expiry and renewal', async () => {
+    expect((await requestInitialInvitation('legacy-attribution@example.com')).status).toBe(201);
+    const invitation = await workerEnv.DB.prepare('SELECT id FROM administrator_invitation').first<{
+      id: string;
+    }>();
+    if (invitation === null) throw new Error('Expected initial invitation fixture.');
+
+    const legacySubject = 'synthetic-prior-review-operator-subject';
+    await workerEnv.DB.prepare(
+      'UPDATE administrator_invitation SET created_by=?,expires_at=0 WHERE id=?',
+    )
+      .bind(legacySubject, invitation.id)
+      .run();
+    await post('/v1/admin/auth/invitations/inspect', { token: verificationToken() });
+
+    const materialized = await workerEnv.DB.prepare(
+      'SELECT created_by FROM administrator_invitation WHERE id=?',
+    )
+      .bind(invitation.id)
+      .first<{ created_by: string }>();
+    expect(materialized?.created_by).toMatch(/^[0-9a-f]{64}$/);
+    expect(materialized?.created_by).not.toBe(legacySubject);
+    const expiredEvent = await workerEnv.DB.prepare(
+      "SELECT actor_realm,actor_id FROM identity_event WHERE type='administrator-invitation-expired'",
+    ).first<{ actor_realm: string; actor_id: string }>();
+    expect(expiredEvent).toEqual({ actor_realm: 'operator', actor_id: materialized?.created_by });
+    expect(JSON.stringify(expiredEvent)).not.toContain(legacySubject);
+
+    expect((await requestInitialInvitation('legacy-attribution@example.com')).status).toBe(201);
+    const renewed = await workerEnv.DB.prepare(
+      'SELECT created_by FROM administrator_invitation WHERE id=?',
+    )
+      .bind(invitation.id)
+      .first<{ created_by: string }>();
+    expect(renewed?.created_by).toMatch(/^[0-9a-f]{64}$/);
+    expect(renewed?.created_by).not.toBe(legacySubject);
+    expect(
+      await workerEnv.DB.prepare(
+        "SELECT count(*) AS total FROM administrator_invitation WHERE state='pending' AND expires_at>?",
+      )
+        .bind(Date.now())
+        .first(),
+    ).toEqual({ total: 1 });
+    expect(
+      await workerEnv.DB.prepare(
+        'SELECT state FROM administrator_initial_invitation WHERE id=1',
+      ).first(),
+    ).toEqual({ state: 'pending' });
+    const renewalEvent = await workerEnv.DB.prepare(
+      "SELECT actor_realm,actor_id FROM identity_event WHERE type='administrator-invitation-created' ORDER BY occurred_at DESC LIMIT 1",
+    ).first<{ actor_realm: string; actor_id: string }>();
+    expect(renewalEvent?.actor_realm).toBe('operator');
+    expect(renewalEvent?.actor_id).not.toBe(legacySubject);
+    expect(JSON.stringify(renewalEvent)).not.toContain(legacySubject);
   });
 
   it('fails closed for a pre-existing disabled Administrator and contradictory legacy bootstrap rows', async () => {

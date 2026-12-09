@@ -111,26 +111,34 @@ export async function materializeExpiry(
 ): Promise<InvitationRow> {
   if (row.state !== 'pending' || row.expires_at > now) return row;
   const transition = `expired:${crypto.randomUUID()}`;
+  const isInitialInvitation =
+    (await db
+      .prepare('SELECT 1 FROM administrator_initial_invitation WHERE id=1 AND invitation_id=?')
+      .bind(row.id)
+      .first()) !== null;
+  const createdBy = isInitialInvitation
+    ? await digestVerificationToken(row.created_by)
+    : row.created_by;
   await db.batch([
     db
       .prepare(
-        "UPDATE administrator_invitation SET state='expired', revision=revision+1, updated_at=?, sealed_payload=NULL, claim_token=?,claim_expires_at=NULL WHERE id=? AND state='pending' AND expires_at<=?",
+        "UPDATE administrator_invitation SET state='expired', revision=revision+1, updated_at=?, sealed_payload=NULL, claim_token=?,claim_expires_at=NULL,created_by=? WHERE id=? AND state='pending' AND expires_at<=?",
       )
-      .bind(now, transition, row.id, now),
+      .bind(now, transition, createdBy, row.id, now),
     db
       .prepare(
         `INSERT INTO identity_event
          (id,version,type,occurred_at,actor_realm,actor_id,subject_realm,subject_id,result,request_id,problem_code,metadata)
          SELECT ?,1,'administrator-invitation-expired',?,
-           CASE WHEN EXISTS (SELECT 1 FROM administrator_initial_invitation WHERE id=1 AND invitation_id=?) THEN 'operator' ELSE 'administrator' END,
-           ?, 'administrator', ?, 'success', ?, NULL, '{}'
+            CASE WHEN EXISTS (SELECT 1 FROM administrator_initial_invitation WHERE id=1 AND invitation_id=?) THEN 'operator' ELSE 'administrator' END,
+            ?, 'administrator', ?, 'success', ?, NULL, '{}'
          WHERE EXISTS (SELECT 1 FROM administrator_invitation WHERE id=? AND state='expired' AND claim_token=?)`,
       )
       .bind(
         crypto.randomUUID(),
         now,
         row.id,
-        row.created_by,
+        createdBy,
         row.id,
         crypto.randomUUID(),
         row.id,
