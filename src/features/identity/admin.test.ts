@@ -253,9 +253,6 @@ beforeEach(async () => {
     ),
     db.prepare('DELETE FROM password_policy_override'),
     db.prepare('DELETE FROM password_policy_generation'),
-    db.prepare(
-      'UPDATE reader_password_policy_state SET policy_json = NULL, revision = 0 WHERE id = 1',
-    ),
     db.prepare('DELETE FROM "user"'),
   ]);
   mailer.clear();
@@ -1230,11 +1227,6 @@ describe('POST /v1/admin/auth/bootstrap', () => {
       revision: 1,
       changed: true,
     });
-    expect(
-      await workerEnv.DB.prepare(
-        'SELECT policy_json, revision FROM reader_password_policy_state WHERE id = 1',
-      ).first(),
-    ).toMatchObject({ policy_json: JSON.stringify(updatedPolicy), revision: 1 });
     expect(await (await get('/v1/auth/config')).json()).toMatchObject({
       passwordPolicy: updatedPolicy,
     });

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm, symlink } from 'node:fs/promises';
+import { copyFile, mkdtemp, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,10 +7,10 @@ import { promisify } from 'node:util';
 import type { D1Database } from '@cloudflare/workers-types';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestHarness, type TestHarness } from 'wrangler';
+import { AdminPasswordPolicyHistorySchema } from '../../src/features/identity/contract.js';
 
 const execFileAsync = promisify(execFile);
 const PRE_364_WORKER_SHA = '69587f35fda61a2a743aa33cfd81c5c9ea942979';
-const IMPLEMENTED_WORKER_SHA = '73af496078296ad94d6b75c70b41322921463a91';
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const workerVars = {
   AUTH_EMAIL_PASSWORD_ENABLED: 'true',
@@ -34,6 +34,7 @@ const firstPolicy = {
 };
 const secondPolicy = { ...firstPolicy, minLength: 10 };
 const thirdPolicy = { ...firstPolicy, minLength: 11 };
+const fourthPolicy = { ...firstPolicy, minLength: 12 };
 
 interface HarnessFixture {
   temporaryRoot: string;
@@ -174,18 +175,34 @@ describe('Reader password policy compatibility across Worker rollback', () => {
   beforeAll(async () => {
     fixture.temporaryRoot = await mkdtemp(join(tmpdir(), 'password-policy-rollback-'));
     fixture.previousRoot = join(fixture.temporaryRoot, 'worker-69587f3');
-    fixture.currentRoot = join(fixture.temporaryRoot, 'worker-73af496');
+    fixture.currentRoot = join(fixture.temporaryRoot, 'worker-current');
+
+    const { stdout: currentSha } = await execFileAsync('git', ['rev-parse', 'HEAD'], {
+      cwd: repoRoot,
+    });
 
     await execFileAsync(
       'git',
       ['worktree', 'add', '--detach', fixture.previousRoot, PRE_364_WORKER_SHA],
       { cwd: repoRoot, timeout: 30_000 },
     );
+    const { stdout: previousSha } = await execFileAsync('git', ['rev-parse', 'HEAD'], {
+      cwd: fixture.previousRoot,
+    });
+    expect(previousSha.trim()).toBe(PRE_364_WORKER_SHA);
     await execFileAsync(
       'git',
-      ['worktree', 'add', '--detach', fixture.currentRoot, IMPLEMENTED_WORKER_SHA],
+      ['worktree', 'add', '--detach', fixture.currentRoot, currentSha.trim()],
       { cwd: repoRoot, timeout: 30_000 },
     );
+    for (const path of [
+      'src/features/identity/password-policy.ts',
+      'src/features/identity/schema.ts',
+      'drizzle/0033_reader_password_policy_state.sql',
+      'drizzle/meta/_journal.json',
+    ]) {
+      await copyFile(join(repoRoot, path), join(fixture.currentRoot, path));
+    }
     for (const root of [fixture.previousRoot, fixture.currentRoot]) {
       await symlink(join(repoRoot, 'node_modules'), join(root, 'node_modules'));
       await symlink(join(repoRoot, 'admin', 'dist'), join(root, 'admin', 'dist'));
@@ -246,13 +263,16 @@ describe('Reader password policy compatibility across Worker rollback', () => {
       policy: secondPolicy,
     });
 
-    // The previous Worker mutates the legacy rows, and the compatibility
-    // triggers mirror that write. D1 reports zero direct changes for the
-    // trigger-backed batch, so the old Worker incorrectly answers stale-revision
-    // after the policy has committed. Keep this as explicit evidence for P1.
+    // The previous Worker must retain its success result after the read-only
+    // projection is installed; a persisted write with a stale response is not
+    // compatible.
     const previousWorkerWrite = await submitPolicy(server, cookie, thirdPolicy, 2);
-    expect(previousWorkerWrite.status).toBe(412);
-    expect(await readBody(previousWorkerWrite)).toMatchObject({ code: 'stale-revision' });
+    expect(previousWorkerWrite.status).toBe(200);
+    expect(await readBody(previousWorkerWrite)).toMatchObject({
+      policy: thirdPolicy,
+      revision: 3,
+      changed: true,
+    });
     const afterPreviousWorkerWrite = await readPolicy(server, cookie);
     expect(afterPreviousWorkerWrite.body).toMatchObject({
       source: 'database',
@@ -267,9 +287,22 @@ describe('Reader password policy compatibility across Worker rollback', () => {
       revision: 3,
       policy: thirdPolicy,
     });
+    await savePolicy(server, cookie, fourthPolicy, 3);
+
+    const history = await server.fetch('/v1/admin/settings/password-policy/history', {
+      headers: { cookie },
+    });
+    expect(history.status).toBe(200);
+    const historyItems = AdminPasswordPolicyHistorySchema.parse(await history.json()).items;
+    const revisions = historyItems
+      .map((entry) => entry.revision)
+      .sort((left, right) => left - right);
+    expect(revisions).toEqual([1, 2, 3, 4]);
+    expect(new Set(revisions).size).toBe(revisions.length);
+    expect(JSON.stringify(historyItems)).not.toContain('Correct-horse-41');
   }, 120_000);
 
-  it('backfills a restored override as deployment policy at its existing monotonic revision', async () => {
+  it('projects a restored override as deployment policy at its existing monotonic revision', async () => {
     const server = await createServer(fixture.previousRoot);
     await server.getWorker<{ DB: D1Database }>().applyD1Migrations('DB');
     const cookie = await createAdministrator(server);
@@ -283,5 +316,14 @@ describe('Reader password policy compatibility across Worker rollback', () => {
     await server.getWorker<{ DB: D1Database }>().applyD1Migrations('DB');
     const afterUpgrade = await readPolicy(server, cookie);
     expect(afterUpgrade.body).toMatchObject({ source: 'deployment', revision: 2 });
+    const history = await server.fetch('/v1/admin/settings/password-policy/history', {
+      headers: { cookie },
+    });
+    expect(history.status).toBe(200);
+    expect(
+      AdminPasswordPolicyHistorySchema.parse(await history.json())
+        .items.map((item) => item.revision)
+        .sort((left, right) => left - right),
+    ).toEqual([1, 2]);
   }, 120_000);
 });
