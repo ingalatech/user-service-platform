@@ -6,6 +6,7 @@ import { createIdentityRuntime } from '../src/features/identity/identity-runtime
 import { createInitialAdministratorInvitation } from '../src/features/identity/admin-initial-invitation.js';
 import { resolveSmtpConfig, SmtpAuthMailer } from '../src/features/identity/smtp-transport.js';
 import { createNodeSmtpSendMail } from './local-smtp-transport.js';
+import { validateLocalPersistencePath } from './local-persistence-path.js';
 
 export interface LocalFirstAdministratorInput {
   readonly email: string;
@@ -25,17 +26,6 @@ export type LocalFirstAdministratorResult =
     }
   | { readonly status: 503; readonly code: 'service-unavailable' }
   | { readonly status: 500; readonly code: 'internal-error' };
-
-function localStatePath(persistTo: string, root: string): string {
-  const target = resolve(persistTo);
-  const regularState = resolve(root, '.wrangler');
-  if (target === root || target === regularState || target.startsWith(`${regularState}/`)) {
-    throw new Error(
-      'Local invitation requires an isolated --persist-to directory, not the default Wrangler state.',
-    );
-  }
-  return target;
-}
 
 function localOrigin(value: string | undefined): string {
   const raw = value?.trim() ?? 'http://localhost:8787';
@@ -63,7 +53,7 @@ export async function inviteFirstAdministratorLocally(
   input: LocalFirstAdministratorInput,
 ): Promise<LocalFirstAdministratorResult> {
   const root = resolve(input.root ?? process.cwd());
-  const persistTo = localStatePath(input.persistTo, root);
+  const persistTo = await validateLocalPersistencePath(input.persistTo, root);
   const env = input.env ?? process.env;
   const required = [
     'BETTER_AUTH_SECRET',
