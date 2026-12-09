@@ -2,6 +2,7 @@ import type { D1Database } from '@cloudflare/workers-types';
 import type { IdentityRuntime } from './identity-runtime.js';
 import type { AdministratorMessageSchedulingResult } from './admin-administrator-email.js';
 import { digestVerificationToken } from './verification-token.js';
+import { materializeExpiry } from './admin-administrator-invitations.js';
 
 const DISPATCH_LEASE_MS = 30_000;
 
@@ -115,7 +116,7 @@ export async function createInitialAdministratorInvitation(input: {
             sealedPayload,
             claim,
             now + DISPATCH_LEASE_MS,
-            input.accessSubject,
+            accessActorId,
             now,
             now,
             id,
@@ -179,7 +180,126 @@ export async function createInitialAdministratorInvitation(input: {
       .prepare("SELECT sealed_payload FROM administrator_invitation WHERE id=? AND state='pending'")
       .bind(initial.invitation_id)
       .first<{ sealed_payload: string | null }>();
-    if (invitation === null) return { kind: 'conflicting-legacy-state' };
+    if (invitation === null) {
+      const stale = await input.db
+        .prepare('SELECT * FROM administrator_invitation WHERE id=?')
+        .bind(initial.invitation_id)
+        .first<{
+          id: string;
+          email: string;
+          normalized_email: string;
+          token_digest: string;
+          state: 'pending' | 'accepted' | 'cancelled' | 'superseded' | 'expired';
+          revision: number;
+          expires_at: number;
+          cooldown_until: number;
+          sealed_payload: string | null;
+          claim_token: string | null;
+          claim_expires_at: number | null;
+          created_by: string;
+          created_at: number;
+          updated_at: number;
+          accepted_at: number | null;
+        }>();
+      if (stale === null) return { kind: 'conflicting-legacy-state' };
+      if (stale.state === 'pending' && stale.expires_at <= now) {
+        await materializeExpiry(input.db, stale, now);
+        stale.state = 'expired';
+        stale.sealed_payload = null;
+      }
+      if (
+        stale.state !== 'expired' ||
+        stale.sealed_payload !== null ||
+        (await input.db.prepare('SELECT id FROM admin_user LIMIT 1').first()) !== null
+      )
+        return { kind: 'conflicting-legacy-state' };
+
+      const email = stale.email;
+      const inviteToken = makeToken();
+      const digest = await digestVerificationToken(inviteToken);
+      const sealedPayload = await input.runtime.sealAdministratorInvitationMessage({
+        to: email,
+        token: inviteToken,
+      });
+      if (sealedPayload === null) return { kind: 'internal-error' };
+      const claimToken = `initial:${crypto.randomUUID()}`;
+      const expiry = now + input.runtime.administratorInvitationTtlSeconds * 1000;
+      const createdBy = await digestVerificationToken(input.accessSubject);
+      const renewed = await input.db.batch([
+        input.db
+          .prepare(
+            `UPDATE administrator_invitation
+             SET token_digest=?,state='pending',revision=revision+1,expires_at=?,cooldown_until=?,
+                 sealed_payload=?,claim_token=?,claim_expires_at=?,created_by=?,updated_at=?
+             WHERE id=? AND state='expired' AND sealed_payload IS NULL
+               AND EXISTS (SELECT 1 FROM administrator_initial_invitation
+                 WHERE id=1 AND state='pending' AND invitation_id=? AND claim_token=?)
+               AND NOT EXISTS (SELECT 1 FROM admin_user)`,
+          )
+          .bind(
+            digest,
+            expiry,
+            now,
+            sealedPayload,
+            claimToken,
+            now + DISPATCH_LEASE_MS,
+            createdBy,
+            now,
+            stale.id,
+            stale.id,
+            claim,
+          ),
+        input.db
+          .prepare(
+            `INSERT INTO identity_event
+             (id,version,type,occurred_at,actor_realm,actor_id,subject_realm,subject_id,result,request_id,problem_code,metadata)
+             SELECT ?,1,'administrator-invitation-created',?,'operator',?,'administrator',?,'success',?,NULL,'{"initial":true}'
+             WHERE EXISTS (SELECT 1 FROM administrator_invitation
+               WHERE id=? AND state='pending' AND revision=? AND claim_token=? AND token_digest=?)`,
+          )
+          .bind(
+            crypto.randomUUID(),
+            now,
+            createdBy,
+            stale.id,
+            input.requestId,
+            stale.id,
+            stale.revision + 1,
+            claimToken,
+            digest,
+          ),
+      ]);
+      if (renewed[0]?.meta.changes !== 1 || renewed[1]?.meta.changes !== 1)
+        return { kind: 'in-progress' };
+      const schedule =
+        input.schedule ?? input.runtime.retryAdministratorMessageScheduling.bind(input.runtime);
+      const delivery = await schedule(sealedPayload).catch(() => 'rejected' as const);
+      if (delivery !== 'accepted') {
+        await input.db
+          .prepare(
+            `UPDATE administrator_initial_invitation SET claim_expires_at=?
+             WHERE id=1 AND state='pending' AND claim_token=?`,
+          )
+          .bind(now, claim)
+          .run();
+        return { kind: 'delivery-failed' };
+      }
+      await input.db.batch([
+        input.db
+          .prepare(
+            `UPDATE administrator_initial_invitation SET claim_token='delivered',claim_expires_at=NULL
+             WHERE id=1 AND state='pending' AND claim_token=?`,
+          )
+          .bind(claim),
+        input.db
+          .prepare(
+            `UPDATE administrator_invitation SET sealed_payload=NULL,claim_token='delivered',claim_expires_at=NULL,updated_at=?
+             WHERE id=? AND state='pending' AND token_digest=?`,
+          )
+          .bind(now, stale.id, digest),
+      ]);
+      return { kind: 'created' };
+    }
     if (invitation.sealed_payload === null) return { kind: 'created' };
     const schedule =
       input.schedule ?? input.runtime.retryAdministratorMessageScheduling.bind(input.runtime);

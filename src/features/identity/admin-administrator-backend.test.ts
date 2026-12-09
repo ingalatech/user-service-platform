@@ -317,6 +317,121 @@ describe('Administrator invitation HTTP lifecycle', () => {
     ).toEqual({ total: 1 });
   });
 
+  it.each(['expired', 'pending'] as const)(
+    'renews an expired initial invitation when its state is %s and accepts only the new link',
+    async (expiredState) => {
+      const created = await requestInitialInvitation('renew-first@example.com');
+      expect(created.status).toBe(201);
+      const oldToken = verificationToken();
+      const id = await workerEnv.DB.prepare(
+        'SELECT invitation_id FROM administrator_initial_invitation WHERE id=1',
+      ).first<{ invitation_id: string }>();
+      if (id === null) throw new Error('Expected initial invitation state.');
+      await workerEnv.DB.prepare(
+        `UPDATE administrator_invitation
+         SET state=?,expires_at=0,sealed_payload=NULL,claim_token=NULL,claim_expires_at=NULL
+         WHERE id=?`,
+      )
+        .bind(expiredState, id.invitation_id)
+        .run();
+
+      if (expiredState === 'pending') {
+        // The real expiry materializer also clears the payload before this entry point retries.
+        await workerEnv.DB.prepare(
+          "UPDATE administrator_invitation SET state='expired',revision=revision+1 WHERE id=?",
+        )
+          .bind(id.invitation_id)
+          .run();
+      }
+      const renewed = await requestInitialInvitation('renew-first@example.com');
+      expect(renewed.status).toBe(201);
+      const newToken = verificationToken();
+      expect(newToken).not.toBe(oldToken);
+      expect(
+        await workerEnv.DB.prepare(
+          'SELECT state,revision,sealed_payload FROM administrator_invitation WHERE id=?',
+        )
+          .bind(id.invitation_id)
+          .first(),
+      ).toMatchObject({
+        state: 'pending',
+        revision: expiredState === 'pending' ? 3 : 2,
+        sealed_payload: null,
+      });
+      expect((await post('/v1/admin/auth/invitations/inspect', { token: oldToken })).status).toBe(
+        404,
+      );
+      const accepted = await post('/v1/admin/auth/invitations/accept', {
+        token: newToken,
+        name: 'First Admin',
+        password: 'Correct-horse-41',
+        passwordConfirmation: 'Correct-horse-41',
+      });
+      expect(accepted.status).toBe(201);
+      expect(
+        await workerEnv.DB.prepare(
+          'SELECT state FROM administrator_initial_invitation WHERE id=1',
+        ).first(),
+      ).toEqual({ state: 'completed' });
+    },
+  );
+
+  it('serializes concurrent renewal of an expired initial invitation to one new valid link', async () => {
+    expect((await requestInitialInvitation('race-renew@example.com')).status).toBe(201);
+    const previousToken = verificationToken();
+    await workerEnv.DB.prepare(
+      "UPDATE administrator_invitation SET state='expired',revision=revision+1,expires_at=0,sealed_payload=NULL,claim_token=NULL WHERE id=(SELECT invitation_id FROM administrator_initial_invitation WHERE id=1)",
+    ).run();
+    const results = await Promise.all([
+      requestInitialInvitation('race-renew@example.com'),
+      requestInitialInvitation('race-renew@example.com'),
+    ]);
+    expect(results.map(({ status }) => status).sort()).toEqual([201, 409]);
+    const token = verificationToken();
+    expect(token).not.toBe(previousToken);
+    expect(
+      await workerEnv.DB.prepare(
+        "SELECT count(*) AS total FROM identity_event WHERE type='administrator-invitation-created'",
+      ).first(),
+    ).toEqual({ total: 2 });
+    expect(
+      await workerEnv.DB.prepare(
+        "SELECT count(*) AS total FROM administrator_invitation WHERE state='pending' AND expires_at>?",
+      )
+        .bind(Date.now())
+        .first(),
+    ).toEqual({ total: 1 });
+    const staleAccept = await post('/v1/admin/auth/invitations/accept', {
+      token: previousToken,
+      name: 'Stale Admin',
+      password: 'Correct-horse-41',
+      passwordConfirmation: 'Correct-horse-41',
+    });
+    expect(staleAccept.status).toBe(404);
+  });
+
+  it('stores only an opaque operator attribution and uses it when expiry is materialized', async () => {
+    const created = await requestInitialInvitation('attributed-first@example.com');
+    expect(created.status).toBe(201);
+    const row = await workerEnv.DB.prepare(
+      'SELECT id,created_by FROM administrator_invitation',
+    ).first<{ id: string; created_by: string }>();
+    expect(row?.created_by).not.toBe('isolated-operator');
+    expect(row?.created_by).toMatch(/^[0-9a-f]{64}$/);
+    await workerEnv.DB.prepare('UPDATE administrator_invitation SET expires_at=0 WHERE id=?')
+      .bind(row?.id)
+      .run();
+    await post('/v1/admin/auth/invitations/inspect', { token: verificationToken() });
+    const event = await workerEnv.DB.prepare(
+      "SELECT actor_realm,actor_id FROM identity_event WHERE type='administrator-invitation-expired'",
+    ).first<{ actor_realm: string; actor_id: string }>();
+    expect(event).toEqual({ actor_realm: 'operator', actor_id: row?.created_by });
+    const audit = await workerEnv.DB.prepare(
+      "SELECT actor_id FROM identity_event WHERE type='administrator-invitation-created'",
+    ).first<{ actor_id: string }>();
+    expect(audit?.actor_id).not.toBe('isolated-operator');
+  });
+
   it('fails closed for a pre-existing disabled Administrator and contradictory legacy bootstrap rows', async () => {
     await seedAdministrator({
       id: 'disabled-initial-admin',
@@ -941,6 +1056,11 @@ describe('Administrator invitation HTTP lifecycle', () => {
       "SELECT count(*) AS total FROM identity_event WHERE type='administrator-invitation-expired'",
     ).first<{ total: number }>();
     expect(eventCount?.total).toBe(1);
+    expect(
+      await workerEnv.DB.prepare(
+        "SELECT actor_realm,actor_id FROM identity_event WHERE type='administrator-invitation-expired'",
+      ).first(),
+    ).toEqual({ actor_realm: 'administrator', actor_id: actor.id });
   });
 
   it('rotates the one-time token on resend, replays by key, enforces cooldown and CAS cancellation', async () => {

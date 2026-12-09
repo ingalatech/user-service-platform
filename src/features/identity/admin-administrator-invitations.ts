@@ -104,7 +104,7 @@ async function findById(db: D1Database, id: string): Promise<InvitationRow | nul
     .bind(id)
     .first<InvitationRow>();
 }
-async function materializeExpiry(
+export async function materializeExpiry(
   db: D1Database,
   row: InvitationRow,
   now: number,
@@ -119,11 +119,17 @@ async function materializeExpiry(
       .bind(now, transition, row.id, now),
     db
       .prepare(
-        "INSERT INTO identity_event (id,version,type,occurred_at,actor_realm,actor_id,subject_realm,subject_id,result,request_id,problem_code,metadata) SELECT ?,1,'administrator-invitation-expired',?,'administrator',?,'administrator',?,'success',?,NULL,'{}' WHERE EXISTS (SELECT 1 FROM administrator_invitation WHERE id=? AND state='expired' AND claim_token=?)",
+        `INSERT INTO identity_event
+         (id,version,type,occurred_at,actor_realm,actor_id,subject_realm,subject_id,result,request_id,problem_code,metadata)
+         SELECT ?,1,'administrator-invitation-expired',?,
+           CASE WHEN EXISTS (SELECT 1 FROM administrator_initial_invitation WHERE id=1 AND invitation_id=?) THEN 'operator' ELSE 'administrator' END,
+           ?, 'administrator', ?, 'success', ?, NULL, '{}'
+         WHERE EXISTS (SELECT 1 FROM administrator_invitation WHERE id=? AND state='expired' AND claim_token=?)`,
       )
       .bind(
         crypto.randomUUID(),
         now,
+        row.id,
         row.created_by,
         row.id,
         crypto.randomUUID(),
