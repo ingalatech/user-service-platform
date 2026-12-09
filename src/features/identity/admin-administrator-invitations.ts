@@ -1,9 +1,10 @@
 import type { D1Database } from '@cloudflare/workers-types';
 import { hashPassword } from 'better-auth/crypto';
 import { authorizeAdministrator } from './admin-authorization.js';
+import { ADMINISTRATOR_PASSWORD_POLICY } from './admin-password-policy-rules.js';
 import type { IdentityRuntime } from './identity-runtime.js';
 import { digestVerificationToken } from './verification-token.js';
-import { evaluatePasswordPolicy, readEffectivePasswordPolicy } from './password-policy.js';
+import { evaluatePasswordPolicy } from './password-policy.js';
 import { PublicAdministratorInvitationInspectSchema } from './contract.js';
 import type {
   AdminAdministratorInvitation,
@@ -1289,17 +1290,9 @@ export async function acceptAdministratorInvitation(input: {
 }): Promise<InvitationOutcome<{ accepted: true }>> {
   try {
     if (!input.runtime.authPolicy.emailPasswordEnabled) return { kind: 'email-password-disabled' };
-    let policy;
-    try {
-      policy = (
-        await readEffectivePasswordPolicy(input.db, input.runtime.authPolicy.passwordPolicy)
-      ).policy;
-    } catch {
-      return { kind: 'service-unavailable' };
-    }
     if (input.body.password !== input.body.passwordConfirmation)
       return { kind: 'password-confirmation-mismatch' };
-    if (!evaluatePasswordPolicy(input.body.password, policy).valid)
+    if (!evaluatePasswordPolicy(input.body.password, ADMINISTRATOR_PASSWORD_POLICY).valid)
       return { kind: 'password-policy-violation' };
     const digest = await digestVerificationToken(input.body.token);
     let row = await input.db

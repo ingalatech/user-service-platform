@@ -257,8 +257,9 @@ export function PasswordPolicySettings() {
           Política de contraseñas
         </h1>
         <p className="mt-2 text-sm text-muted-foreground">
-          Estas reglas se aplican sólo al crear o reemplazar contraseñas. No se vuelven a comprobar
-          al iniciar sesión.
+          Estas reglas editables se aplican sólo a las cuentas Reader al crear o reemplazar
+          contraseñas. Las cuentas Administrator tienen reglas fijas independientes. Ninguna regla
+          se vuelve a comprobar al iniciar sesión.
         </p>
       </header>
 
@@ -278,7 +279,7 @@ export function PasswordPolicySettings() {
         <>
           <Card>
             <CardHeader>
-              <CardTitle>Reglas vigentes</CardTitle>
+              <CardTitle>Reglas vigentes para Reader</CardTitle>
               <p className="text-sm text-muted-foreground">
                 Origen:{' '}
                 {query.data.source === 'database'
@@ -300,7 +301,7 @@ export function PasswordPolicySettings() {
                 setActivePanel((current) => (current === 'edit' ? 'read' : 'edit'));
               }}
             >
-              Editar política
+              Editar reglas Reader
             </Button>
             <Button
               type="button"

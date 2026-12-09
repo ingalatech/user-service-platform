@@ -500,7 +500,17 @@ describe('POST /v1/auth/register', () => {
     const resetDetails = withoutInstance(resetProblem);
     const bootstrapDetails = withoutInstance(bootstrapProblem);
     expect(resetDetails).toEqual(registrationDetails);
-    expect(bootstrapDetails).toEqual(registrationDetails);
+    expect(bootstrapDetails).toMatchObject({
+      ...registrationDetails,
+      passwordPolicy: {
+        minLength: 15,
+        maxLength: 128,
+        minUppercase: 1,
+        minLowercase: 0,
+        minDigits: 1,
+        minSymbols: 1,
+      },
+    });
     expect(registrationProblem.instance).toBe('/v1/auth/register');
     expect(resetProblem.instance).toBe('/v1/auth/reset-password');
     expect(bootstrapProblem.instance).toBe('/v1/auth/admin/bootstrap');

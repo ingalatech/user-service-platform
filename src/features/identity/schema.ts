@@ -22,6 +22,16 @@ export const passwordPolicyGeneration = sqliteTable(
   (table) => [check('password_policy_generation_singleton_id', sql`${table.id} = 1`)],
 );
 
+export const readerPasswordPolicyState = sqliteTable(
+  'reader_password_policy_state',
+  {
+    id: integer('id').primaryKey(),
+    policyJson: text('policy_json'),
+    revision: integer('revision').notNull(),
+  },
+  (table) => [check('reader_password_policy_state_singleton_id', sql`${table.id} = 1`)],
+);
+
 // Identity persistence owned by the identity feature slice (ADR-0002,
 // ADR-0004). These tables back Better Auth through its Drizzle adapter; they
 // are the only place D1 row shapes exist. Public contracts, domain behaviour

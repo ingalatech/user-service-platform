@@ -18,6 +18,7 @@ import type {
   VerifyEmailResult,
 } from './contract.js';
 import { callIdentityEngine, readIdentityEngineFailure, responseCookies } from './engine-result.js';
+import { ADMINISTRATOR_PASSWORD_POLICY } from './admin-password-policy-rules.js';
 import { evaluatePasswordPolicy, readEffectivePasswordPolicy } from './password-policy.js';
 import type { PasswordPolicy, PasswordPolicyViolation } from './password-policy.js';
 import { isCurrentPasswordResetToken } from './password-reset-token.js';
@@ -173,7 +174,13 @@ export function createCredentialOperations(input: CredentialOperationsInput): Cr
   const realm = input.realm ?? 'reader';
   const auth = () => (realm === 'reader' ? runtime.authentication() : runtime.administration());
   const effectivePasswordPolicy = async () =>
-    readEffectivePasswordPolicy(db, runtime.authPolicy.passwordPolicy);
+    realm === 'administrator'
+      ? {
+          policy: ADMINISTRATOR_PASSWORD_POLICY,
+          source: 'deployment' as const,
+          revision: 0,
+        }
+      : readEffectivePasswordPolicy(db, runtime.authPolicy.passwordPolicy);
 
   async function readerEmailIsReserved(email: string): Promise<boolean> {
     if (realm !== 'reader') return false;
