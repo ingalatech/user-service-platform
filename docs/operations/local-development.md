@@ -243,6 +243,71 @@ operation. The default local metadata-only mail sink does not deliver links.
 Use an explicitly configured local mail transport when manual browser
 verification is needed. Bootstrap output never prints an action URL or token.
 
+For the approved local first-Administrator flow, use
+`npm run admin:invite-first -- --env local --email <recipient> --persist-to
+<isolated-state-directory>`. The isolated `--persist-to` path is mandatory;
+the command refuses Wrangler's usual `.wrangler/` state. It obtains only the
+local D1 binding through Wrangler `getPlatformProxy` with `remoteBindings:false`
+and no environment files, calls the same initial-invitation operation used by
+the Access-protected remote route, and sends the ordinary invitation through
+the existing SMTP protocol/template with Node's TCP/TLS connector. It adds no
+HTTP emission route and does not weaken Cloudflare Access remotely. Certificate
+chain and hostname checks remain enabled; there is no TLS-disable option.
+
+### Manual local SMTP acceptance
+
+This is an operator-run flow, not a CI step. Configure a **private file outside
+the repository** with local-only values for `BETTER_AUTH_SECRET`,
+`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`,
+`AUTH_MAIL_FROM`, `AUTH_MAIL_ALLOWLIST`, `AUTH_MAIL_TRANSPORT=smtp`, and
+`ADMIN_EMAIL`. `LOCAL_ADMIN_BASE_URL` may select a different Wrangler dev port;
+it accepts only an HTTP loopback origin and defaults to `http://localhost:8787`.
+Keep shell tracing off; do not put secret values in
+command arguments or logs. Do not use the shared root `.env`. The CLI reads its
+settings only from the process environment; Wrangler is given the private file
+explicitly with `--env-file`.
+
+Build the Admin assets, choose a new empty state directory, and apply migrations
+to that exact local D1. Do not reset an existing state automatically:
+
+```bash
+nvm use
+npm run build:admin
+PRIVATE_ENV_FILE="$HOME/.config/user-service/local-first-admin.env"
+FIXTURE_DIR="$(mktemp -d)"
+STATE="$FIXTURE_DIR/wrangler-state"
+
+# Load local CLI inputs into this shell without printing them (shell tracing off).
+set +x
+set -a
+source "$PRIVATE_ENV_FILE"
+set +a
+
+npx wrangler d1 migrations apply DB --local \
+  --config config/local-first-admin.wrangler.jsonc \
+  --persist-to "$STATE" --env-file "$PRIVATE_ENV_FILE"
+npm run admin:invite-first -- --env local \
+  --email "$ADMIN_EMAIL" --persist-to "$STATE"
+```
+
+The command must finish and dispose its proxy **before** starting Wrangler dev;
+do not open the same persisted SQLite from both processes concurrently. Start
+dev against the same config and `--persist-to` directory, then accept the
+delivered invitation in the Admin UI and sign in:
+
+```bash
+npx wrangler dev --config config/local-first-admin.wrangler.jsonc \
+  --local --persist-to "$STATE" --env-file "$PRIVATE_ENV_FILE"
+```
+
+Keep that temporary state for evidence until acceptance is complete. The
+integration test uses its own generated SMTP/TLS fixture, isolated state and
+ephemeral Worker port; it performs command → proxy disposal → Wrangler dev →
+HTTP acceptance/login serially and never sends real mail. The manual operator
+flow is the only place to use real SMTP. Do not point it at the usual
+`.wrangler/` directory or a real recipient unless intentionally conducting the
+human acceptance.
+
 ## 7. Confirm the gates before handing off
 
 ```bash

@@ -3,15 +3,17 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AdminAdministratorInvitationCreateSchema } from '../src/features/identity/contract.js';
 import { loadEnvironmentFile, resolveEnvironmentTarget } from './deploy/environment-config.js';
+import { inviteFirstAdministratorLocally } from './local-first-admin.js';
 
 interface InviteArguments {
-  readonly environment: 'sandbox' | 'production';
+  readonly environment: 'local' | 'sandbox' | 'production';
   readonly email: string;
+  readonly persistTo?: string;
   readonly confirmedDestination?: string;
   readonly confirmedEmail?: string;
 }
 
-function parseArguments(argv: readonly string[]): InviteArguments {
+export function parseArguments(argv: readonly string[]): InviteArguments {
   const values = new Map<string, string>();
   for (let index = 0; index < argv.length; index += 2) {
     const key = argv[index];
@@ -22,15 +24,17 @@ function parseArguments(argv: readonly string[]): InviteArguments {
       !key.startsWith('--') ||
       value.startsWith('--')
     ) {
-      throw new Error('Expected --env, --email, and optional production confirmations.');
+      throw new Error(
+        'Expected --env, --email, and optional --persist-to / production confirmations.',
+      );
     }
     if (values.has(key)) throw new Error('Duplicate command option.');
     values.set(key, value);
   }
   const environment = values.get('--env');
   const email = values.get('--email');
-  if (environment !== 'sandbox' && environment !== 'production') {
-    throw new Error('Set --env to sandbox or production explicitly.');
+  if (environment !== 'local' && environment !== 'sandbox' && environment !== 'production') {
+    throw new Error('Set --env to local, sandbox, or production explicitly.');
   }
   if (
     typeof email !== 'string' ||
@@ -39,13 +43,24 @@ function parseArguments(argv: readonly string[]): InviteArguments {
     throw new Error('Set --email to a valid invitation recipient.');
   }
   for (const key of values.keys()) {
-    if (!['--env', '--email', '--confirm-destination', '--confirm-email'].includes(key)) {
+    if (
+      !['--env', '--email', '--persist-to', '--confirm-destination', '--confirm-email'].includes(
+        key,
+      )
+    ) {
       throw new Error('Unknown command option.');
     }
+  }
+  if (environment === 'local' && !values.get('--persist-to')) {
+    throw new Error('--env local requires an explicit isolated --persist-to directory.');
+  }
+  if (environment !== 'local' && values.has('--persist-to')) {
+    throw new Error('--persist-to is only supported with --env local.');
   }
   return {
     environment,
     email,
+    ...(values.has('--persist-to') ? { persistTo: values.get('--persist-to') } : {}),
     ...(values.has('--confirm-destination')
       ? { confirmedDestination: values.get('--confirm-destination') }
       : {}),
@@ -122,6 +137,17 @@ export async function requestFirstAdministratorInvitation(input: {
 
 async function main(): Promise<void> {
   const args = parseArguments(process.argv.slice(2));
+  if (args.environment === 'local') {
+    if (!args.persistTo)
+      throw new Error('--env local requires an isolated --persist-to directory.');
+    const result = await inviteFirstAdministratorLocally({
+      email: args.email,
+      persistTo: args.persistTo,
+    });
+    console.log(JSON.stringify({ step: 'initial-administrator-invitation', ...result }));
+    if (result.status !== 201) process.exitCode = 1;
+    return;
+  }
   const target = resolveInitialInvitationTarget(args);
   if (args.environment === 'production') {
     console.log(`Production destination: ${target.destination}`);

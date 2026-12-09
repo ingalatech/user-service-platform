@@ -9,7 +9,7 @@ export default defineConfig(
     ignores: [
       'coverage/**',
       '**/dist/**',
-      '.wrangler/**',
+      '**/.wrangler/**',
       '**/node_modules/**',
       'admin/src/kit/**',
       // Generated consumer TypeScript contracts are openapi-typescript
