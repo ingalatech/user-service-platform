@@ -20,6 +20,23 @@ An Identity User with service-owned administrative authority, separate from edit
 An Administrator may bypass record access rules for Base Collections but cannot bypass the
 invariants or protected operations of System Collections.
 
+### Operator
+
+A human operating the service through an explicitly authorized infrastructure
+boundary such as Cloudflare Access. An Operator is not an Administrator User;
+the Event Ledger stores only an opaque digest of the Access subject for
+operator-attributed events.
+
+### Initial Administrator Invitation
+
+The one-time, Cloudflare Access-authorized invitation that establishes the
+first Administrator. The recipient chooses their own password through the
+ordinary invitation acceptance flow. A durable singleton fences concurrent
+requests and survives invitation cleanup; a legacy bootstrap guard remains
+closed for rollback compatibility. The operation is disabled unless the
+selected environment has an explicitly configured Access issuer, audience,
+and exact destination.
+
 ### Administration UI
 
 The same-origin React SPA under `/admin` (spec #123, ADR-0012). Its first slice

@@ -212,6 +212,22 @@ export const adminBootstrapAttempt = sqliteTable('admin_bootstrap_attempt', {
   createdAt: integer('created_at').notNull(),
 });
 
+// The one-time first-Administrator invitation has its own durable singleton.
+// It intentionally retains no email, token, or message payload after acceptance.
+export const administratorInitialInvitation = sqliteTable(
+  'administrator_initial_invitation',
+  {
+    id: integer('id').primaryKey(),
+    state: text('state').notNull(),
+    invitationId: text('invitation_id').notNull().unique(),
+    claimToken: text('claim_token'),
+    claimExpiresAt: integer('claim_expires_at'),
+    createdAt: integer('created_at').notNull(),
+    completedAt: integer('completed_at'),
+  },
+  (table) => [check('administrator_initial_invitation_singleton_id', sql`${table.id} = 1`)],
+);
+
 // Durable consumer-JWT signing-key ring (spec #150, ADR-0013). This table
 // backs the pinned Better Auth JWT capability through its Drizzle adapter:
 // one row per asymmetric signing key, with the private key encrypted through

@@ -11,6 +11,7 @@ import { createApp } from '../../app.js';
 import type { Env } from '../../env.js';
 import worker from '../../index.js';
 import { InMemoryAuthMailer } from './mailer.js';
+import { seedAndLoginFixtureAdministrator } from '../../../test/fixtures/administrator.js';
 
 const workerEnv = env as typeof env & { readonly FILES: R2Bucket };
 const fixedLengthStreamGlobal = globalThis as typeof globalThis & {
@@ -148,31 +149,19 @@ async function signedInUser(): Promise<string> {
 
 async function signedInAdmin(): Promise<string> {
   const email = `admin-photo-${crypto.randomUUID()}@example.test`;
-  const bootstrap = await request('/v1/admin/auth/bootstrap', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ name: 'Photo Admin', email, password: 'Correct-horse-41' }),
-  });
-  expect(bootstrap.status).toBe(201);
-  const verification = await verificationFor(email);
-  const token = new URL(verification.url).searchParams.get('token');
-  if (token === null) throw new Error('Expected an admin verification token.');
-  expect(
-    (
-      await request('/v1/admin/auth/verify-email', {
+  const administrator = await seedAndLoginFixtureAdministrator({
+    db: workerEnv.DB,
+    name: 'Photo Admin',
+    email,
+    password: 'Correct-horse-41',
+    login: () =>
+      request('/v1/admin/auth/login', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ token }),
-      })
-    ).status,
-  ).toBe(200);
-  return cookieFrom(
-    await request('/v1/admin/auth/login', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ email, password: 'Correct-horse-41' }),
-    }),
-  );
+        body: JSON.stringify({ email, password: 'Correct-horse-41' }),
+      }),
+  });
+  return administrator.cookie;
 }
 
 function decodeBase64(value: string): Uint8Array {

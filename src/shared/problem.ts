@@ -47,6 +47,7 @@ export type ProblemCode =
   | 'delivery-scheduling-failed'
   | 'admin-already-bootstrapped'
   | 'admin-bootstrap-in-progress'
+  | 'admin-bootstrap-state-conflict'
   | 'admin-email-conflict'
   | 'same-email'
   | 'email-conflict'

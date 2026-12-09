@@ -139,7 +139,7 @@ describe('local acceptance evidence', () => {
       'reset-password',
       'login-old-rejected',
       'login-new',
-      'admin-bootstrap',
+      'anonymous-bootstrap-retired',
     ]);
   });
 

@@ -142,14 +142,10 @@ order:
 11. `login-old-rejected` — the old password returns `401
 invalid-credentials`.
 12. `login-new` — the new password establishes a session.
-13. `admin-bootstrap` — `POST /v1/admin/auth/bootstrap` against the same
-    fresh environment returns `201` with the application-owned admin
-    representation (`role: "admin"`).
-
-The bootstrap operation uses explicit operator inputs; no migration seeds
-credentials and the repository defines no default admin password. Repeats or
-conflicting identities fail with explicit machine codes instead of
-duplicating privileged accounts.
+13. `anonymous-bootstrap-retired` — `POST /v1/admin/auth/bootstrap` is absent
+    and returns `404`. The Access-protected first-invitation workflow is
+    separately documented and remains disabled until an Access destination is
+    explicitly approved and configured; local acceptance does not bypass it.
 
 ## 6. Evidence and promotion eligibility
 

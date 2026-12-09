@@ -11,6 +11,7 @@ import type { JWTVerifyGetKey } from 'jose';
 import type { R2Bucket } from '@cloudflare/workers-types';
 import { InMemoryAuthMailer } from './mailer.js';
 import { AdminReaderDetailSchema } from './contract.js';
+import { seedAndLoginFixtureAdministrator } from '../../../test/fixtures/administrator.js';
 
 const workerEnv = env as typeof env & { readonly FILES: R2Bucket };
 const testMigrations = env.TEST_MIGRATIONS as D1Migration[];
@@ -126,28 +127,18 @@ async function bootstrapAdministratorCookie(): Promise<string> {
       { method: 'POST', headers: requestHeaders(), body: JSON.stringify(body) },
       testEnv(),
     );
-  const bootstrap = await post('/v1/admin/auth/bootstrap', {
+  const administrator = await seedAndLoginFixtureAdministrator({
+    db: workerEnv.DB,
     name: 'Timestamp Admin',
     email,
     password: 'Correct-horse-41',
+    login: () =>
+      post('/v1/admin/auth/login', {
+        email,
+        password: 'Correct-horse-41',
+      }),
   });
-  if (bootstrap.status !== 201) throw new Error('Expected Administrator bootstrap to succeed.');
-  const requested = await post('/v1/admin/auth/request-verification', { email });
-  if (requested.status !== 202) throw new Error('Expected Administrator verification email.');
-  const message = authMailer.sent.at(-1);
-  if (message === undefined) throw new Error('Expected a captured Administrator verification.');
-  const token = new URL(message.url).searchParams.get('token');
-  if (token === null) throw new Error('Expected a verification token.');
-  const verified = await post('/v1/admin/auth/verify-email', { token });
-  if (verified.status !== 200) throw new Error('Expected Administrator email verification.');
-  const login = await post('/v1/admin/auth/login', {
-    email,
-    password: 'Correct-horse-41',
-  });
-  if (login.status !== 200) throw new Error('Expected Administrator login.');
-  const cookie = cookiePairs(login).find((value) => value.startsWith('rch-admin.session_token='));
-  if (cookie === undefined) throw new Error('Expected an Administrator session cookie.');
-  return cookie;
+  return administrator.cookie;
 }
 
 async function expectAdminReaderDate(

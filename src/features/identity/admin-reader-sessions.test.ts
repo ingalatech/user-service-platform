@@ -4,6 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../app.js';
 import type { Env } from '../../env.js';
 import { InMemoryAuthMailer } from './mailer.js';
+import { seedAndLoginFixtureAdministrator } from '../../../test/fixtures/administrator.js';
 
 const workerEnv = env;
 const migrations = env.TEST_MIGRATIONS as D1Migration[];
@@ -68,28 +69,17 @@ function lastVerificationToken(): string {
 
 async function bootstrapAdministrator(): Promise<string> {
   const email = 'sessions-admin@example.com';
-  expect(
-    (
-      await request('/v1/admin/auth/bootstrap', 'POST', {
-        body: { name: 'Sessions Admin', email, password: 'Correct-horse-41' },
-      })
-    ).status,
-  ).toBe(201);
-  expect(
-    (await request('/v1/admin/auth/request-verification', 'POST', { body: { email } })).status,
-  ).toBe(202);
-  expect(
-    (
-      await request('/v1/admin/auth/verify-email', 'POST', {
-        body: { token: lastVerificationToken() },
-      })
-    ).status,
-  ).toBe(200);
-  const login = await request('/v1/admin/auth/login', 'POST', {
-    body: { email, password: 'Correct-horse-41' },
+  const administrator = await seedAndLoginFixtureAdministrator({
+    db: workerEnv.DB,
+    name: 'Sessions Admin',
+    email,
+    password: 'Correct-horse-41',
+    login: () =>
+      request('/v1/admin/auth/login', 'POST', {
+        body: { email, password: 'Correct-horse-41' },
+      }),
   });
-  expect(login.status).toBe(200);
-  return cookieFrom(login);
+  return administrator.cookie;
 }
 
 async function registerReader(email: string): Promise<{ id: string; cookie: string }> {

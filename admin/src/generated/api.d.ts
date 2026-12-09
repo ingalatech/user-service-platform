@@ -71,6 +71,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/operations/administrator-invitation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request the one-time initial Administrator invitation
+         * @description Requires a valid Cloudflare Access JWT for the exact environment-specific application and destination. The Worker creates an ordinary Administrator invitation only while the initial invitation remains open and no Administrator exists.
+         */
+        post: operations["requestInitialAdministratorInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/administrator-invitations/{invitationId}/messages": {
         parameters: {
             query?: never;
@@ -1218,46 +1238,6 @@ export interface paths {
         patch: operations["updateAdminUserAccountDetails"];
         trace?: never;
     };
-    "/v1/admin/auth/bootstrap": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Bootstrap the first administrator
-         * @description Creates the first administrative User through the auth engine after migrations, using explicit operator-supplied credentials. Succeeds only while no administrator exists; repeats and conflicting identities fail with stable machine codes instead of duplicating privileged accounts. The bootstrapped administrator remains subject to the deployment email verification policy before signing in. Creation schedules its first verification message; delivery failure does not undo the administrator. A concurrent active bootstrap may return a retryable 409 while its lease is still held.
-         */
-        post: operations["bootstrapAdministrator"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/auth/admin/bootstrap": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Bootstrap the first administrator (deprecated path)
-         * @description Deprecated compatibility alias for POST /v1/admin/auth/bootstrap. The request, authorization, first-Administrator claim and storage all belong exclusively to the Administrator realm.
-         */
-        post: operations["bootstrapAdmin"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v2/auth/register": {
         parameters: {
             query?: never;
@@ -1854,7 +1834,7 @@ export interface components {
             actor: {
                 id?: string;
                 /** @enum {string} */
-                realm: "administrator" | "anonymous" | "reader";
+                realm: "administrator" | "anonymous" | "operator" | "reader";
             };
             subject: {
                 id: string;
@@ -2214,38 +2194,6 @@ export interface components {
         AdminReaderErasureRequest: {
             note?: string;
         };
-        AdminBootstrapResult: {
-            /** @example abc123 */
-            id: string;
-            /**
-             * Format: email
-             * @example ada@example.com
-             */
-            email: string;
-            /**
-             * @example administrator
-             * @enum {string}
-             */
-            realm: "administrator";
-            /**
-             * @example admin
-             * @enum {string}
-             */
-            role: "admin";
-            /** @example false */
-            emailVerified: boolean;
-        };
-        AdminBootstrapRequest: {
-            /** @example Ada Lovelace */
-            name: string;
-            /**
-             * Format: email
-             * @example ada@example.com
-             */
-            email: string;
-            /** @example Correct-horse-41 */
-            password: string;
-        };
         RegisterWithoutNameRequest: {
             /**
              * Format: email
@@ -2544,6 +2492,42 @@ export interface operations {
             };
             /** @description delivery-scheduling-failed: invitation remains pending and the same key may retry scheduling. */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["IdentityProblemDetails"];
+                };
+            };
+        };
+    };
+    requestInitialAdministratorInvitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AdminAdministratorInvitationCreate"];
+            };
+        };
+        responses: {
+            /** @description The initial invitation was created or delivery was recovered. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        requested: true;
+                    };
+                };
+            };
+            /** @description Access authorization, legacy state or invitation failure. */
+            default: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6104,72 +6088,6 @@ export interface operations {
                 };
             };
             /** @description Validation, authorization or lookup failure as RFC 9457 Problem Details. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["IdentityProblemDetails"];
-                };
-            };
-        };
-    };
-    bootstrapAdministrator: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["AdminBootstrapRequest"];
-            };
-        };
-        responses: {
-            /** @description The first administrator was created and verification was requested. */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AdminBootstrapResult"];
-                };
-            };
-            /** @description Bootstrap failure as RFC 9457 Problem Details. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["IdentityProblemDetails"];
-                };
-            };
-        };
-    };
-    bootstrapAdmin: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["AdminBootstrapRequest"];
-            };
-        };
-        responses: {
-            /** @description The first Administrator was created and verification was requested. */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AdminBootstrapResult"];
-                };
-            };
-            /** @description Bootstrap failure as RFC 9457 Problem Details. */
             default: {
                 headers: {
                     [name: string]: unknown;

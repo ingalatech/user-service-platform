@@ -4,6 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../app.js';
 import type { Env } from '../../env.js';
 import { InMemoryAuthMailer } from './mailer.js';
+import { seedFixtureAdministrator } from '../../../test/fixtures/administrator.js';
 
 const workerEnv = env;
 const migrations = env.TEST_MIGRATIONS as D1Migration[];
@@ -107,15 +108,14 @@ async function createReader(
 
 async function createAdministrator(): Promise<{ readonly id: string; readonly cookie: string }> {
   const messageCount = mailer.sent.length;
-  const created = await post('/v1/admin/auth/bootstrap', {
+  const id = await seedFixtureAdministrator({
+    db: workerEnv.DB,
     name: 'Administrator identity',
     email,
     password: adminPassword,
+    verified: false,
   });
-  expect(created.status).toBe(201);
-  const body: unknown = await created.json();
-  if (!isRecord(body) || typeof body.id !== 'string') throw new Error('Expected Administrator ID.');
-  expect(body.realm).toBe('administrator');
+  expect((await post('/v1/admin/auth/request-verification', { email })).status).toBe(202);
   const token = await latestToken(messageCount);
   expect((await post('/v1/auth/verify-email', { token })).status).toBe(400);
   const verify = await post('/v1/admin/auth/verify-email', { token });
@@ -125,7 +125,7 @@ async function createAdministrator(): Promise<{ readonly id: string; readonly co
   const cookie = sessionCookie(login);
   expect(cookie.header).toContain('Path=/v1/admin');
   expect(cookie.pair).toMatch(/^rch-admin\.session_token=/);
-  return { id: body.id, cookie: cookie.pair };
+  return { id, cookie: cookie.pair };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

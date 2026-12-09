@@ -22,8 +22,6 @@
 // ACCEPTANCE_EMAIL="acceptance@example.com" \
 //   ACCEPTANCE_PASSWORD="correct-horse-60" \
 //   ACCEPTANCE_NEW_PASSWORD="correct-horse-61" \
-//   ADMIN_NAME="Site Admin" ADMIN_EMAIL="admin@example.com" \
-//   ADMIN_PASSWORD="Correct-horse-41" \
 //   npm run acceptance:local
 // ```
 //
@@ -68,7 +66,7 @@ export const ACCEPTANCE_STAGES = [
   'reset-password',
   'login-old-rejected',
   'login-new',
-  'admin-bootstrap',
+  'anonymous-bootstrap-retired',
 ] as const;
 
 export type AcceptanceStage = (typeof ACCEPTANCE_STAGES)[number];
@@ -82,12 +80,6 @@ export interface LocalAcceptanceConfig {
   readonly resetToken: string | undefined;
 }
 
-export interface LocalAcceptanceAdmin {
-  readonly name: string;
-  readonly email: string;
-  readonly password: string;
-}
-
 type AcceptanceEnv = Pick<NodeJS.ProcessEnv, string> & {
   readonly ACCEPTANCE_BASE_URL?: string;
   readonly ACCEPTANCE_EMAIL?: string;
@@ -95,9 +87,6 @@ type AcceptanceEnv = Pick<NodeJS.ProcessEnv, string> & {
   readonly ACCEPTANCE_NEW_PASSWORD?: string;
   readonly ACCEPTANCE_VERIFICATION_TOKEN?: string;
   readonly ACCEPTANCE_RESET_TOKEN?: string;
-  readonly ADMIN_NAME?: string;
-  readonly ADMIN_EMAIL?: string;
-  readonly ADMIN_PASSWORD?: string;
 };
 
 function readEnv(env: AcceptanceEnv, name: keyof AcceptanceEnv): string {
@@ -240,27 +229,6 @@ async function resolveInteractiveToken(
     return fromEnv;
   }
   return promptForEmailActionToken(name);
-}
-
-// Resolves the explicit first-admin inputs for the closing bootstrap stage.
-// Same redacted-error contract as the standalone bootstrap script; no default
-// credential is defined here.
-export function resolveLocalAcceptanceAdmin(
-  env: AcceptanceEnv = process.env,
-): LocalAcceptanceAdmin {
-  const name = readEnv(env, 'ADMIN_NAME');
-  const email = readEnv(env, 'ADMIN_EMAIL');
-  const password = readEnv(env, 'ADMIN_PASSWORD');
-  if (name.length === 0) {
-    throw new Error('ADMIN_NAME is required (display name for the first administrator).');
-  }
-  if (email.length === 0) {
-    throw new Error('ADMIN_EMAIL is required (email address for the first administrator).');
-  }
-  if (password.length === 0) {
-    throw new Error('ADMIN_PASSWORD is required (password for the first administrator).');
-  }
-  return { name, email, password };
 }
 
 // Local acceptance must target the locally running Worker. Any non-localhost
@@ -468,7 +436,6 @@ function fail(label: string, status: number, detail: string): never {
 
 async function main(): Promise<void> {
   const config = resolveLocalAcceptanceConfig();
-  const admin = resolveLocalAcceptanceAdmin();
   assertSafeLocalAcceptanceTarget(config.baseUrl);
   const base = config.baseUrl.replace(/\/+$/, '');
   const commit = resolveTestedCommit();
@@ -659,14 +626,22 @@ async function main(): Promise<void> {
       fail('login-new', newLogin.res.status, 'expected the verified application-owned identity');
     }
 
-    // First-admin bootstrap against the same fresh environment.
-    const bootstrap = await request('admin-bootstrap', '/v1/admin/auth/bootstrap', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: admin.name, email: admin.email, password: admin.password }),
-    });
-    if (bootstrap.res.status !== 201 || stringField(bootstrap.payload, 'role') !== 'admin') {
-      fail('admin-bootstrap', bootstrap.res.status, 'expected 201 with role:admin');
+    // The removed anonymous bootstrap stays absent from local releases.
+    const retiredBootstrap = await request(
+      'anonymous-bootstrap-retired',
+      '/v1/admin/auth/bootstrap',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({}),
+      },
+    );
+    if (retiredBootstrap.res.status !== 404) {
+      fail(
+        'anonymous-bootstrap-retired',
+        retiredBootstrap.res.status,
+        'expected the anonymous bootstrap route to be absent',
+      );
     }
 
     console.log(

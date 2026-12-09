@@ -18,8 +18,6 @@ export { createIdentityRouter, createIdentityV2Router };
 export { createAuthActionsRouter };
 export type { IdentityRouterOptions };
 export type {
-  AdminBootstrapRequest,
-  AdminBootstrapResult,
   AdminAdministrator,
   AdminAdministratorActivity,
   AdminAdministratorDetail,
@@ -70,8 +68,6 @@ export type {
 export type { SmtpFailurePhase } from './mailer.js';
 export type { AuthPolicy } from './policy.js';
 export { DEFAULT_AUTH_POLICY, resolveAuthPolicy } from './policy.js';
-export type { BootstrapAdminInput, BootstrapAdminOutcome } from './admin.js';
-export { bootstrapAdminUser } from './admin.js';
 export type { GetAdminUserInput, ListAdminUsersInput } from './admin-users.js';
 export { getAdminUserById, listAdminUsers } from './admin-users.js';
 export type {

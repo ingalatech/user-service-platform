@@ -104,6 +104,12 @@ export interface Env {
   AUTH_CONSUMER_ORIGINS?: string;
   // Administrator invitation lifetime, in seconds; defaults to 86400.
   ADMIN_INVITATION_TTL_SECONDS?: string;
+  // Cloudflare Access application configuration for the one-time initial
+  // Administrator invitation operation. All three values are required;
+  // empty/absent values disable the operation.
+  ADMIN_INVITATION_ACCESS_ISSUER?: string;
+  ADMIN_INVITATION_ACCESS_AUDIENCE?: string;
+  ADMIN_INVITATION_ACCESS_DESTINATION?: string;
   // Provider-neutral SMTP transactional-mail configuration (ticket #58).
   // Host, port and TLS mode are deployment configuration; the authentication
   // credentials are secrets supplied via the ignored local `.env` or

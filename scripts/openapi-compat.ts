@@ -21,6 +21,15 @@ export interface CompatFinding {
 
 const HTTP_METHODS = ['get', 'post', 'put', 'delete', 'patch', 'head', 'options', 'trace'];
 
+// Ticket #365 intentionally retires the anonymous first-Administrator
+// bootstrap contract as a security fix. Keep this narrowly scoped retirement
+// allowlist explicit; all other V1 removals remain breaking.
+const APPROVED_RETIREMENTS = new Set([
+  'POST /v1/auth/admin/bootstrap',
+  'AdminBootstrapResult',
+  'AdminBootstrapRequest',
+]);
+
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (typeof value !== 'object' || value === null) {
     return null;
@@ -350,6 +359,7 @@ export function compareOpenApiDocuments(baseline: unknown, current: unknown): Co
       }
       const where = `${method.toUpperCase()} ${path}`;
       if (nextOperations[method] === undefined) {
+        if (APPROVED_RETIREMENTS.has(where)) continue;
         findings.push({
           breaking: true,
           message: `Breaking change at ${where}: operation removed.`,
@@ -430,6 +440,7 @@ export function compareOpenApiDocuments(baseline: unknown, current: unknown): Co
   const nextSchemas = asRecord(asRecord(asRecord(current)?.components)?.schemas) ?? {};
   for (const name of Object.keys(baseSchemas)) {
     if (nextSchemas[name] === undefined) {
+      if (APPROVED_RETIREMENTS.has(name)) continue;
       findings.push({
         breaking: true,
         message: `Breaking change at schema ${name}: schema removed.`,

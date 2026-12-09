@@ -4,6 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../app.js';
 import type { Env } from '../../env.js';
 import { createIdentityRuntime } from './identity-runtime.js';
+import { seedAndLoginFixtureAdministrator } from '../../../test/fixtures/administrator.js';
 import { InMemoryAuthMailer } from './mailer.js';
 
 // Seam under test (ticket #278): the public Worker HTTP boundary running with
@@ -98,25 +99,17 @@ function verificationToken(): string {
 }
 
 async function bootstrapAdministrator(): Promise<{ cookie: string; id: string }> {
-  const bootstrap = await post('/v1/admin/auth/bootstrap', {
+  return seedAndLoginFixtureAdministrator({
+    db: workerEnv.DB,
     name: 'Ada Admin',
     email: 'ada@example.com',
     password: 'Correct-horse-41',
+    login: () =>
+      post('/v1/admin/auth/login', {
+        email: 'ada@example.com',
+        password: 'Correct-horse-41',
+      }),
   });
-  expect(bootstrap.status).toBe(201);
-  const bootstrapBody = (await bootstrap.json()) as { id: string };
-  expect(
-    (await post('/v1/admin/auth/request-verification', { email: 'ada@example.com' })).status,
-  ).toBe(202);
-  expect((await post('/v1/admin/auth/verify-email', { token: verificationToken() })).status).toBe(
-    200,
-  );
-  const login = await post('/v1/admin/auth/login', {
-    email: 'ada@example.com',
-    password: 'Correct-horse-41',
-  });
-  expect(login.status).toBe(200);
-  return { cookie: sessionCookieFrom(login), id: bootstrapBody.id };
 }
 
 async function createAdministrator(input: {

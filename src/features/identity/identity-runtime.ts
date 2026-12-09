@@ -6,7 +6,6 @@ import {
 import type { Env } from '../../env.js';
 import {
   createAdministrationAuth,
-  createBootstrapIdentityAuth,
   createIdentityAuth,
   createReaderStateAuth,
   createReaderEmailChangeToken,
@@ -103,7 +102,6 @@ export interface IdentityRuntime {
   sealSocialIdentityUnlinkNotice(
     message: SocialIdentityUnlinkNoticeMessage,
   ): Promise<string | null>;
-  bootstrapAdministrator(userId: string): ReturnType<typeof createBootstrapIdentityAuth>;
   readerState(): ReturnType<typeof createReaderStateAuth>;
   cookieMutationAllowed(headers: Headers): boolean;
   resolveSessionContext(headers: Headers, requestId?: string): Promise<SessionContext | null>;
@@ -393,20 +391,6 @@ export function createIdentityRuntime(input: IdentityRuntimeInput) {
     }
   }
 
-  function createBootstrapAuth(
-    provisionalUserId: string,
-  ): ReturnType<typeof createBootstrapIdentityAuth> {
-    try {
-      return createBootstrapIdentityAuth(
-        resolveAuthInput('administrator', 'eager'),
-        provisionalUserId,
-      );
-    } catch (error) {
-      const environment = settings?.effective.environment ?? buildFailureEnvironment(input.env);
-      throw asRuntimeBuildFailure(error, 'auth', environment);
-    }
-  }
-
   function readerStateAuth(): ReturnType<typeof createReaderStateAuth> {
     if (readerStateInstance !== undefined) return readerStateInstance;
     // Reader State is presentation output from an authoritative session; it
@@ -682,7 +666,6 @@ export function createIdentityRuntime(input: IdentityRuntimeInput) {
     retryReaderEmailChangeScheduling: (payload) => retryMessageScheduling('reader', payload),
     sealSocialIdentityUnlinkNotice,
     administration: () => adminAuth('deferred'),
-    bootstrapAdministrator: createBootstrapAuth,
     readerState: readerStateAuth,
     cookieMutationAllowed,
     resolveSessionContext,

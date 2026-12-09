@@ -4,6 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../app.js';
 import type { Env } from '../../env.js';
 import { InMemoryAuthMailer } from './mailer.js';
+import { seedAndLoginFixtureAdministrator } from '../../../test/fixtures/administrator.js';
 import {
   claimReaderSocialIdentityNotice,
   releaseReaderSocialIdentityNoticeClaim,
@@ -79,28 +80,17 @@ function cookieFrom(response: Response): string {
 
 async function bootstrapAdministrator(): Promise<string> {
   const email = 'social-admin@example.com';
-  expect(
-    (
-      await request('/v1/admin/auth/bootstrap', 'POST', {
-        body: { name: 'Social Admin', email, password: 'Correct-horse-41' },
-      })
-    ).status,
-  ).toBe(201);
-  expect(
-    (await request('/v1/admin/auth/request-verification', 'POST', { body: { email } })).status,
-  ).toBe(202);
-  expect(
-    (
-      await request('/v1/admin/auth/verify-email', 'POST', {
-        body: { token: tokenFromLastMessage() },
-      })
-    ).status,
-  ).toBe(200);
-  const login = await request('/v1/admin/auth/login', 'POST', {
-    body: { email, password: 'Correct-horse-41' },
+  const administrator = await seedAndLoginFixtureAdministrator({
+    db: workerEnv.DB,
+    name: 'Social Admin',
+    email,
+    password: 'Correct-horse-41',
+    login: () =>
+      request('/v1/admin/auth/login', 'POST', {
+        body: { email, password: 'Correct-horse-41' },
+      }),
   });
-  expect(login.status).toBe(200);
-  return cookieFrom(login);
+  return administrator.cookie;
 }
 
 async function registerReader(

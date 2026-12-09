@@ -20,7 +20,7 @@ when that name is present. Deploy does not provision R2. With the entry blank,
 the Worker remains backward-compatible and authenticated photo operations
 return a service-unavailable Problem Details response.
 
-## Bootstrap sandbox
+## Provision sandbox
 
 1. Set the sandbox `CLOUDFLARE_ACCOUNT_ID` in `.env.sandbox`. The selected
    environment file is authoritative for the Worker, account, D1 names and all
@@ -58,6 +58,27 @@ return a service-unavailable Problem Details response.
    mailbox transition, `SMOKE_VERIFICATION_TOKEN`) only for this manual smoke;
    they remain outside `deploy` and `promote`, and are never committed or
    placed in a release environment file.
+
+## First Administrator invitation and rollback
+
+The anonymous `POST /v1/admin/auth/bootstrap` route and its alias are retired.
+The `admin:invite-first` command requires an explicitly selected environment
+and an approved Cloudflare Access issuer, audience, and exact destination.
+These Access values intentionally remain empty in the sandbox and production
+profiles in this delivery, so the command fails closed; remote invitation
+acceptance is pending separate Access approval and configuration. Do not set a
+remote destination or run this operation as part of deployment smoke.
+
+When a future approved profile is configured, the invitation recipient chooses
+their password through the ordinary one-time Administrator invitation flow.
+Requesting the initial invitation durably closes the legacy
+`admin_bootstrap_guard`; acceptance records the winning Administrator there as
+well as in the initial-invitation singleton. A Worker rollback does not roll
+back D1: never re-enable or call the anonymous bootstrap endpoint. Preserve the
+singleton and legacy guard, roll forward to a compatible Worker if needed, and
+resume the existing invitation through its Access-authorized delivery retry or
+ordinary acceptance path. Do not delete either marker or the legacy tables
+during rollback.
 
 For a single interactive acceptance, use:
 

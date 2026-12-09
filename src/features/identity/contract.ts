@@ -641,7 +641,7 @@ export const AdminAuditEventSchema = z
     actor: z
       .object({
         id: z.string().min(1).max(128).optional(),
-        realm: z.enum(['administrator', 'anonymous', 'reader']),
+        realm: z.enum(['administrator', 'anonymous', 'operator', 'reader']),
       })
       .strict(),
     subject: z
@@ -783,27 +783,6 @@ export const AdminReaderAccessResultSchema = z
   })
   .strict()
   .openapi('AdminReaderAccessResult');
-
-export const AdminBootstrapRequestSchema = z
-  .object({
-    name: z.string().min(1).max(200).openapi({ example: 'Ada Lovelace' }),
-    email: emailField,
-    password: passwordField,
-  })
-  .openapi('AdminBootstrapRequest');
-
-export const AdminBootstrapResultSchema = z
-  .object({
-    id: z.string().openapi({ example: 'abc123' }),
-    email: emailField,
-    realm: z.literal('administrator').openapi({ example: 'administrator' }),
-    // The only role this operation ever assigns. A literal (not a free
-    // string) so consumers and the generated OpenAPI contract cannot mistake
-    // bootstrap for general role management.
-    role: z.literal('admin').openapi({ example: 'admin' }),
-    emailVerified: z.boolean().openapi({ example: false }),
-  })
-  .openapi('AdminBootstrapResult');
 
 export const AdminUserSchema = z
   .object({
@@ -1453,8 +1432,6 @@ export type AdminAdministratorMessageRequest = z.infer<
   typeof AdminAdministratorMessageRequestSchema
 >;
 export type AdminAdministratorMessage = z.infer<typeof AdminAdministratorMessageSchema>;
-export type AdminBootstrapRequest = z.infer<typeof AdminBootstrapRequestSchema>;
-export type AdminBootstrapResult = z.infer<typeof AdminBootstrapResultSchema>;
 export type AdminUser = z.infer<typeof AdminUserSchema>;
 export type AdminReaderDetail = z.infer<typeof AdminReaderDetailSchema>;
 export type AdminReaderActivity = z.infer<typeof AdminReaderActivitySchema>;

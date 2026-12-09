@@ -104,27 +104,41 @@ async function findById(db: D1Database, id: string): Promise<InvitationRow | nul
     .bind(id)
     .first<InvitationRow>();
 }
-async function materializeExpiry(
+export async function materializeExpiry(
   db: D1Database,
   row: InvitationRow,
   now: number,
 ): Promise<InvitationRow> {
   if (row.state !== 'pending' || row.expires_at > now) return row;
   const transition = `expired:${crypto.randomUUID()}`;
+  const isInitialInvitation =
+    (await db
+      .prepare('SELECT 1 FROM administrator_initial_invitation WHERE id=1 AND invitation_id=?')
+      .bind(row.id)
+      .first()) !== null;
+  const createdBy = isInitialInvitation
+    ? await digestVerificationToken(row.created_by)
+    : row.created_by;
   await db.batch([
     db
       .prepare(
-        "UPDATE administrator_invitation SET state='expired', revision=revision+1, updated_at=?, sealed_payload=NULL, claim_token=?,claim_expires_at=NULL WHERE id=? AND state='pending' AND expires_at<=?",
+        "UPDATE administrator_invitation SET state='expired', revision=revision+1, updated_at=?, sealed_payload=NULL, claim_token=?,claim_expires_at=NULL,created_by=? WHERE id=? AND state='pending' AND expires_at<=?",
       )
-      .bind(now, transition, row.id, now),
+      .bind(now, transition, createdBy, row.id, now),
     db
       .prepare(
-        "INSERT INTO identity_event (id,version,type,occurred_at,actor_realm,actor_id,subject_realm,subject_id,result,request_id,problem_code,metadata) SELECT ?,1,'administrator-invitation-expired',?,'administrator',?,'administrator',?,'success',?,NULL,'{}' WHERE EXISTS (SELECT 1 FROM administrator_invitation WHERE id=? AND state='expired' AND claim_token=?)",
+        `INSERT INTO identity_event
+         (id,version,type,occurred_at,actor_realm,actor_id,subject_realm,subject_id,result,request_id,problem_code,metadata)
+         SELECT ?,1,'administrator-invitation-expired',?,
+            CASE WHEN EXISTS (SELECT 1 FROM administrator_initial_invitation WHERE id=1 AND invitation_id=?) THEN 'operator' ELSE 'administrator' END,
+            ?, 'administrator', ?, 'success', ?, NULL, '{}'
+         WHERE EXISTS (SELECT 1 FROM administrator_invitation WHERE id=? AND state='expired' AND claim_token=?)`,
       )
       .bind(
         crypto.randomUUID(),
         now,
-        row.created_by,
+        row.id,
+        createdBy,
         row.id,
         crypto.randomUUID(),
         row.id,
@@ -1335,10 +1349,16 @@ export async function acceptAdministratorInvitation(input: {
       eventId = crypto.randomUUID();
     const password = await hashPassword(input.body.password);
     await input.beforeCommit?.();
-    const result = await input.db.batch([
+    const initialInvitation = await input.db
+      .prepare(
+        "SELECT id FROM administrator_initial_invitation WHERE id=1 AND state='pending' AND invitation_id=?",
+      )
+      .bind(row.id)
+      .first();
+    const acceptStatements = [
       input.db
         .prepare(
-          "INSERT INTO admin_user (id,name,email,email_verified,created_at,updated_at,role,banned) SELECT ?,?,?,1,?,?,'admin',0 WHERE EXISTS (SELECT 1 FROM administrator_invitation WHERE id=? AND state='pending' AND token_digest=? AND expires_at>?) AND NOT EXISTS (SELECT 1 FROM admin_user WHERE lower(email)=?)",
+          "INSERT INTO admin_user (id,name,email,email_verified,created_at,updated_at,role,banned) SELECT ?,?,?,1,?,?,'admin',0 WHERE EXISTS (SELECT 1 FROM administrator_invitation WHERE id=? AND state='pending' AND token_digest=? AND expires_at>?) AND NOT EXISTS (SELECT 1 FROM admin_user WHERE lower(email)=?) AND (NOT EXISTS (SELECT 1 FROM administrator_initial_invitation WHERE state='pending') OR (EXISTS (SELECT 1 FROM administrator_initial_invitation WHERE state='pending' AND invitation_id=?) AND NOT EXISTS (SELECT 1 FROM admin_user)))",
         )
         .bind(
           userId,
@@ -1350,6 +1370,7 @@ export async function acceptAdministratorInvitation(input: {
           digest,
           acceptedAt,
           row.normalized_email,
+          row.id,
         ),
       input.db
         .prepare(
@@ -1366,8 +1387,28 @@ export async function acceptAdministratorInvitation(input: {
           "INSERT INTO identity_event (id,version,type,occurred_at,actor_realm,actor_id,subject_realm,subject_id,result,request_id,problem_code,metadata) SELECT ?,1,'administrator-invitation-accepted',?,'administrator',?,'administrator',?,'success',? ,NULL,'{}' WHERE EXISTS (SELECT 1 FROM administrator_invitation WHERE id=? AND state='accepted' AND accepted_at=?)",
         )
         .bind(eventId, acceptedAt, userId, userId, crypto.randomUUID(), row.id, acceptedAt),
-    ]);
-    if (result.some((entry) => entry.meta.changes !== 1)) return { kind: 'invalid-invitation' };
+    ];
+    if (initialInvitation !== null) {
+      acceptStatements.push(
+        input.db
+          .prepare(
+            "UPDATE administrator_initial_invitation SET state='completed',claim_token=NULL,claim_expires_at=NULL,completed_at=? WHERE id=1 AND state='pending' AND invitation_id=?",
+          )
+          .bind(acceptedAt, row.id),
+        input.db
+          .prepare(
+            `UPDATE admin_bootstrap_guard SET winner_user_id=?,verification_status='invitation-accepted'
+             WHERE id=1`,
+          )
+          .bind(userId),
+      );
+    }
+    const result = await input.db.batch(acceptStatements);
+    if (
+      result.slice(0, 4).some((entry) => entry.meta.changes !== 1) ||
+      (initialInvitation !== null && result.slice(4).some((entry) => entry.meta.changes !== 1))
+    )
+      return { kind: 'invalid-invitation' };
     return { kind: 'success', status: 201, value: { accepted: true } };
   } catch {
     try {

@@ -217,27 +217,16 @@ SMTP notes:
 - TLS certificate verification is always enforced and cannot be disabled
   through supported application configuration.
 
-## 6. Bootstrap the first administrator
+## 6. First Administrator invitation
 
-With the Worker running against fresh local D1 (sections 2–3), create the
-first administrative User through the auth engine (ticket #59, spec #8):
-
-```bash
-ADMIN_NAME="Site Admin" ADMIN_EMAIL="admin@example.com" \
-  ADMIN_PASSWORD="correct-horse-41" npm run admin:bootstrap
-```
-
-`npm run admin:bootstrap` (`scripts/bootstrap-admin.ts`) posts explicit
-operator inputs to `POST /v1/admin/auth/bootstrap` on the running Worker
-(`ADMIN_BOOTSTRAP_BASE_URL`, default `http://localhost:8787`). The first
-call succeeds with the application-owned admin representation
-(`role: "admin"`); no migration seeds credentials and the repository defines
-no default admin password. The bootstrapped administrator remains subject
-to the deployment email-verification policy and completes verification
-before signing in.
-
-Bootstrap is intentionally independent of `AUTH_REGISTRATION_ENABLED`: a
-closed deployment must still be able to provision its first administrator.
+Anonymous bootstrap has been removed. `npm run admin:invite-first -- --env
+sandbox --email admin@example.com` is the operator entry point, but fails closed
+until the selected profile has an explicitly approved Cloudflare Access issuer,
+audience, and exact destination. Neither sandbox nor production is configured
+in this delivery; remote acceptance is pending. Production also requires exact
+`--confirm-destination` and `--confirm-email` values. Do not restore the old
+bootstrap route as a rollback; rollback must preserve its durable guard and
+use the normal invitation acceptance flow.
 It does require email/password authentication to remain enabled because the
 operator-supplied bootstrap credential uses that mechanism.
 

@@ -76,13 +76,6 @@ import type {
   AccountPhotoLockTiming,
   AccountPhotoReferenceWriter,
 } from './account-photo-operations.js';
-import {
-  bootstrapAdminUser,
-  type BootstrapAdminOutcome,
-  type BootstrapCreateUser,
-  type BootstrapDeleteUser,
-  type BootstrapSetRole,
-} from './admin.js';
 import { createCredentialOperations, type CredentialFailure } from './credential-operations.js';
 import {
   ACCOUNT_PHOTO_CORS_ALLOWED_METHODS,
@@ -91,11 +84,7 @@ import {
 } from './consumer-cors.js';
 import { createReaderStateOperations } from './reader-state-operations.js';
 import type { AuthMailer } from './mailer.js';
-import type {
-  AdminAdministratorMessageRequest,
-  AdminBootstrapRequest,
-  AdminReaderMessageRequest,
-} from './contract.js';
+import type { AdminAdministratorMessageRequest, AdminReaderMessageRequest } from './contract.js';
 import { AdminReaderDeletionRequestStatusSchema } from './contract.js';
 import { readEffectiveEnvironment } from '../../config/index.js';
 import { createIdentityRuntime } from './identity-runtime.js';
@@ -117,6 +106,9 @@ import {
   googleLinkBrowserBindingCookie,
 } from './google-link.js';
 import type { JWTVerifyGetKey } from 'jose';
+import type { AccessKeyResolver } from './cloudflare-access.js';
+import { authorizeInitialAdministratorInvitation } from './cloudflare-access.js';
+import { createInitialAdministratorInvitation } from './admin-initial-invitation.js';
 import {
   readAdminPasswordPolicyHistory,
   readAdminPasswordPolicyResetPreview,
@@ -124,13 +116,13 @@ import {
   saveAdminPasswordPolicy,
 } from './admin-password-policy.js';
 import {
-  adminBootstrapRoute,
   adminAdministratorsRoute,
   adminAdministratorDetailRoute,
   adminAdministratorActivityRoute,
   adminAdministratorAccessRoute,
   adminAdministratorInvitationsRoute,
   adminAdministratorInvitationCreateRoute,
+  requestInitialAdministratorInvitationRoute,
   adminAdministratorInvitationResendRoute,
   adminAdministratorInvitationCancelRoute,
   publicAdministratorInvitationInspectRoute,
@@ -138,7 +130,6 @@ import {
   adminAdministratorVerificationMessageRoute,
   adminAdministratorPasswordRecoveryMessageRoute,
   adminAuditEventsRoute,
-  adminBootstrapLegacyRoute,
   adminCheckPasswordResetRoute,
   adminLoginRoute,
   accountDetailsRoute,
@@ -202,6 +193,8 @@ export interface IdentityRouterOptions {
   readonly authMailer?: AuthMailer;
   // Deterministic Google signing-key resolver for isolated behavior tests.
   readonly googleCredentialKeyResolver?: JWTVerifyGetKey;
+  // Deterministic JWKS resolver for isolated Cloudflare Access tests.
+  readonly administratorAccessKeyResolver?: AccessKeyResolver;
   // Narrow scheduling-boundary seam for deterministic message-workflow tests.
   readonly administratorMessageScheduler?: (
     payload: string,
@@ -217,12 +210,6 @@ export interface IdentityRouterOptions {
   // Short-lease/heartbeat seam for Worker tests that hold an upload longer
   // than one lease period. Production uses the default long lease and renewal.
   readonly accountPhotoLockTiming?: AccountPhotoLockTiming;
-  // Deterministic lease-clock and engine-failure seams for Worker-runtime tests.
-  readonly now?: () => number;
-  readonly bootstrapLeaseTtlMs?: number;
-  readonly bootstrapCreateUser?: BootstrapCreateUser;
-  readonly bootstrapSetRole?: BootstrapSetRole;
-  readonly bootstrapDeleteUser?: BootstrapDeleteUser;
 }
 
 type IdentityContext = Context<{ Bindings: Env; Variables: { requestId: string } }>;
@@ -552,48 +539,6 @@ function credentialProblem(c: IdentityContext, failure: CredentialFailure, cache
   }
 }
 
-type AdministratorBootstrapOutcome =
-  | BootstrapAdminOutcome
-  | { readonly status: 'credential-failure'; readonly failure: CredentialFailure };
-
-async function runAdministratorBootstrap(input: {
-  readonly c: IdentityContext;
-  readonly runtime: IdentityRuntime;
-  readonly options: IdentityRouterOptions;
-  readonly request: AdminBootstrapRequest;
-}): Promise<AdministratorBootstrapOutcome> {
-  const credentials = createCredentialOperations({
-    runtime: input.runtime,
-    db: input.c.env.DB,
-    realm: 'administrator',
-  });
-  const validation = await credentials.validateBootstrapPassword(input.request.password);
-  if (validation.kind === 'failure') {
-    return { status: 'credential-failure', failure: validation.failure };
-  }
-  return bootstrapAdminUser({
-    auth: input.runtime.administration(),
-    createBootstrapAuth: (userId) => input.runtime.bootstrapAdministrator(userId),
-    db: input.c.env.DB,
-    name: input.request.name,
-    email: input.request.email,
-    password: input.request.password,
-    ...(input.options.now === undefined ? {} : { now: input.options.now }),
-    ...(input.options.bootstrapLeaseTtlMs === undefined
-      ? {}
-      : { leaseTtlMs: input.options.bootstrapLeaseTtlMs }),
-    ...(input.options.bootstrapCreateUser === undefined
-      ? {}
-      : { createUser: input.options.bootstrapCreateUser }),
-    ...(input.options.bootstrapSetRole === undefined
-      ? {}
-      : { setRole: input.options.bootstrapSetRole }),
-    ...(input.options.bootstrapDeleteUser === undefined
-      ? {}
-      : { deleteUser: input.options.bootstrapDeleteUser }),
-  });
-}
-
 // Explicit Origin/Fetch Metadata protection for cookie-auth mutation
 // operations (spec #150, ADR-0013). Returns a rejection response when the
 // request must not mutate cookie-authenticated state, null when it may
@@ -829,6 +774,64 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
     if (result.kind !== 'success')
       return problem(c, 500, 'internal-error', 'Internal Server Error') as never;
     return c.json(result.value, 201);
+  });
+
+  router.openapi(requestInitialAdministratorInvitationRoute, async (c) => {
+    c.header('Cache-Control', 'no-store');
+    const environment = c.env.ENVIRONMENT ?? 'local';
+    const accessConfig = {
+      environment,
+      issuer: c.env.ADMIN_INVITATION_ACCESS_ISSUER ?? '',
+      audience: c.env.ADMIN_INVITATION_ACCESS_AUDIENCE ?? '',
+      destination: c.env.ADMIN_INVITATION_ACCESS_DESTINATION ?? '',
+    };
+    if (!accessConfig.issuer || !accessConfig.audience || !accessConfig.destination) {
+      return problem(c, 503, 'service-unavailable', 'Initial invitation operation is disabled');
+    }
+    const principal = await authorizeInitialAdministratorInvitation({
+      request: c.req.raw,
+      config: accessConfig,
+      ...(options.administratorAccessKeyResolver === undefined
+        ? {}
+        : { keyResolver: options.administratorAccessKeyResolver }),
+    });
+    if (principal === null)
+      return problem(c, 403, 'forbidden', 'Cloudflare Access authorization required');
+    const runtime = requestIdentityRuntime(c, override);
+    const result = await createInitialAdministratorInvitation({
+      db: c.env.DB,
+      runtime,
+      email: c.req.valid('json').email,
+      accessSubject: principal.subject,
+      requestId: c.get('requestId'),
+      ...(options.administratorMessageScheduler === undefined
+        ? {}
+        : { schedule: options.administratorMessageScheduler }),
+    });
+    if (result.kind === 'created') return c.json({ requested: true as const }, 201);
+    if (result.kind === 'already-initialized') {
+      return problem(c, 409, 'admin-already-bootstrapped', 'Initial Administrator setup is closed');
+    }
+    if (result.kind === 'in-progress') {
+      return problem(
+        c,
+        409,
+        'admin-bootstrap-in-progress',
+        'Initial invitation request in progress',
+      );
+    }
+    if (result.kind === 'delivery-failed') {
+      return problem(c, 503, 'service-unavailable', 'Invitation delivery could not be scheduled');
+    }
+    if (result.kind === 'conflicting-legacy-state') {
+      return problem(
+        c,
+        409,
+        'admin-bootstrap-state-conflict',
+        'Initial Administrator state requires review',
+      );
+    }
+    return problem(c, 500, 'internal-error', 'Internal Server Error');
   });
   router.openapi(adminAdministratorInvitationResendRoute, async (c) => {
     c.header('Cache-Control', 'private, no-store');
@@ -2905,48 +2908,6 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
       return problem(c, 500, 'internal-error', 'Internal Server Error');
     }
     return c.json(outcome.value, 200);
-  });
-
-  router.openapi(adminBootstrapRoute, async (c) => {
-    const runtime = requestIdentityRuntime(c, override);
-    const rejected = guardCookieMutation(c, runtime);
-    if (rejected !== null) return rejected;
-    const outcome = await runAdministratorBootstrap({
-      c,
-      runtime,
-      options,
-      request: c.req.valid('json'),
-    });
-    if (outcome.status === 'credential-failure') return credentialProblem(c, outcome.failure);
-    if (outcome.status === 'created') return c.json(outcome.admin, 201);
-    if (outcome.status === 'already-bootstrapped') {
-      return problem(c, 409, 'admin-already-bootstrapped', 'Administrator already bootstrapped');
-    }
-    if (outcome.status === 'in-progress') {
-      return problem(c, 409, 'admin-bootstrap-in-progress', 'Administrator bootstrap in progress');
-    }
-    return problem(c, 409, 'admin-email-conflict', 'Administrator email conflict');
-  });
-
-  router.openapi(adminBootstrapLegacyRoute, async (c) => {
-    const runtime = requestIdentityRuntime(c, override);
-    const rejected = guardCookieMutation(c, runtime);
-    if (rejected !== null) return rejected;
-    const outcome = await runAdministratorBootstrap({
-      c,
-      runtime,
-      options,
-      request: c.req.valid('json'),
-    });
-    if (outcome.status === 'credential-failure') return credentialProblem(c, outcome.failure);
-    if (outcome.status === 'created') return c.json(outcome.admin, 201);
-    if (outcome.status === 'already-bootstrapped') {
-      return problem(c, 409, 'admin-already-bootstrapped', 'Administrator already bootstrapped');
-    }
-    if (outcome.status === 'in-progress') {
-      return problem(c, 409, 'admin-bootstrap-in-progress', 'Administrator bootstrap in progress');
-    }
-    return problem(c, 409, 'admin-email-conflict', 'Administrator email conflict');
   });
 
   return router;

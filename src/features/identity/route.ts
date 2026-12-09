@@ -1,8 +1,6 @@
 import { createRoute, z } from '@hono/zod-openapi';
 import { IdentityProblemDetailsSchema } from './problem.js';
 import {
-  AdminBootstrapRequestSchema,
-  AdminBootstrapResultSchema,
   AdminAdministratorListQuerySchema,
   AdminAdministratorListSchema,
   AdminAdministratorDetailSchema,
@@ -1143,6 +1141,27 @@ export const adminAdministratorInvitationCreateRoute = createRoute({
     ...adminInvitationCreateProblems,
   },
 });
+export const requestInitialAdministratorInvitationRoute = createRoute({
+  method: 'post',
+  path: '/operations/administrator-invitation',
+  operationId: 'requestInitialAdministratorInvitation',
+  summary: 'Request the one-time initial Administrator invitation',
+  description:
+    'Requires a valid Cloudflare Access JWT for the exact environment-specific application and destination. The Worker creates an ordinary Administrator invitation only while the initial invitation remains open and no Administrator exists.',
+  tags: ['identity'],
+  request: {
+    body: { content: { 'application/json': { schema: AdminAdministratorInvitationCreateSchema } } },
+  },
+  responses: {
+    201: {
+      content: {
+        'application/json': { schema: z.object({ requested: z.literal(true) }).strict() },
+      },
+      description: 'The initial invitation was created or delivery was recovered.',
+    },
+    ...problemResponses('Access authorization, legacy state or invitation failure.'),
+  },
+});
 export const adminAdministratorInvitationResendRoute = createRoute({
   method: 'post',
   path: '/admin/administrator-invitations/{invitationId}/messages',
@@ -1834,58 +1853,6 @@ export const updateAdminUserAccountDetailsRoute = createRoute({
       description: 'The selected User’s updated Account Details.',
     },
     ...problemResponses('Validation, authorization or lookup failure as RFC 9457 Problem Details.'),
-  },
-});
-
-export const adminBootstrapRoute = createRoute({
-  method: 'post',
-  path: '/admin/auth/bootstrap',
-  operationId: 'bootstrapAdministrator',
-  summary: 'Bootstrap the first administrator',
-  description:
-    'Creates the first administrative User through the auth engine after ' +
-    'migrations, using explicit operator-supplied credentials. Succeeds only ' +
-    'while no administrator exists; repeats and conflicting identities fail ' +
-    'with stable machine codes instead of duplicating privileged accounts. ' +
-    'The bootstrapped administrator remains subject to the deployment email ' +
-    'verification policy before signing in. Creation schedules its first ' +
-    'verification message; delivery failure does not undo the administrator. ' +
-    'A concurrent active bootstrap may return a retryable 409 while its lease ' +
-    'is still held.',
-  tags: ['identity'],
-  request: {
-    body: { content: { 'application/json': { schema: AdminBootstrapRequestSchema } } },
-  },
-  responses: {
-    201: {
-      content: { 'application/json': { schema: AdminBootstrapResultSchema } },
-      description: 'The first administrator was created and verification was requested.',
-    },
-    ...problemResponses('Bootstrap failure as RFC 9457 Problem Details.'),
-  },
-});
-
-// Deprecated compatibility alias retained for existing bootstrap clients. It
-// is explicitly Admin-scoped by its path and uses only the Admin realm; new
-// tools use /v1/admin/auth/bootstrap.
-export const adminBootstrapLegacyRoute = createRoute({
-  method: 'post',
-  path: '/auth/admin/bootstrap',
-  operationId: 'bootstrapAdmin',
-  summary: 'Bootstrap the first administrator (deprecated path)',
-  description:
-    'Deprecated compatibility alias for POST /v1/admin/auth/bootstrap. The request, authorization, ' +
-    'first-Administrator claim and storage all belong exclusively to the Administrator realm.',
-  tags: ['admin'],
-  request: {
-    body: { content: { 'application/json': { schema: AdminBootstrapRequestSchema } } },
-  },
-  responses: {
-    201: {
-      content: { 'application/json': { schema: AdminBootstrapResultSchema } },
-      description: 'The first Administrator was created and verification was requested.',
-    },
-    ...problemResponses('Bootstrap failure as RFC 9457 Problem Details.'),
   },
 });
 
