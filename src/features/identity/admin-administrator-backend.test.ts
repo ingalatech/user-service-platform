@@ -9,6 +9,7 @@ import { createIdentityRuntime } from './identity-runtime.js';
 import { InMemoryAuthMailer } from './mailer.js';
 import { digestVerificationToken } from './verification-token.js';
 import { maskInvitationEmail } from './admin-administrator-invitations.js';
+import { generateKeyPair, SignJWT } from 'jose';
 
 const workerEnv = env;
 const testMigrations = env.TEST_MIGRATIONS as D1Migration[];
@@ -21,11 +22,24 @@ function testEnv(): Env {
     AUTH_REGISTRATION_ENABLED: 'true',
     AUTH_EMAIL_PASSWORD_ENABLED: 'true',
     AUTH_REQUIRE_EMAIL_VERIFICATION: 'true',
+    ADMIN_INVITATION_ACCESS_ISSUER: accessIssuer,
+    ADMIN_INVITATION_ACCESS_AUDIENCE: accessAudience,
+    ADMIN_INVITATION_ACCESS_DESTINATION: accessDestination,
   };
 }
 
 const mailer = new InMemoryAuthMailer();
 const app = createApp({ authMailer: mailer });
+type AccessFixtureKey = Awaited<ReturnType<typeof generateKeyPair>>['publicKey'];
+let accessPrivateKey: Awaited<ReturnType<typeof generateKeyPair>>['privateKey'];
+let accessPublicKey: AccessFixtureKey;
+const accessIssuer = 'https://fixture.cloudflareaccess.com';
+const accessAudience = 'fixture-initial-admin-app';
+const accessDestination = 'https://sandbox.example.test/v1/operations/administrator-invitation';
+const initialApp = createApp({
+  authMailer: mailer,
+  administratorAccessKeyResolver: () => Promise.resolve(accessPublicKey),
+});
 const executionContext = {
   waitUntil: () => {
     if (rejectNextSchedulingClaim) {
@@ -44,6 +58,27 @@ async function post(path: string, body: unknown): Promise<Response> {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
+    },
+    testEnv(),
+    executionContext,
+  );
+}
+
+async function requestInitialInvitation(email: string, target = initialApp): Promise<Response> {
+  const token = await new SignJWT({})
+    .setProtectedHeader({ alg: 'RS256', kid: 'fixture-key' })
+    .setIssuer(accessIssuer)
+    .setAudience(accessAudience)
+    .setSubject('isolated-operator')
+    .setIssuedAt()
+    .setExpirationTime('5m')
+    .sign(accessPrivateKey);
+  return target.request(
+    accessDestination,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-access-jwt-assertion': token },
+      body: JSON.stringify({ email }),
     },
     testEnv(),
     executionContext,
@@ -114,25 +149,29 @@ function verificationToken(): string {
 }
 
 async function bootstrapAdministrator(): Promise<{ cookie: string; id: string }> {
-  const bootstrap = await post('/v1/admin/auth/bootstrap', {
-    name: 'Morgan Admin',
-    email: 'morgan@example.com',
-    password: 'Correct-horse-41',
-  });
+  const bootstrap = await requestInitialInvitation('morgan@example.com');
   expect(bootstrap.status).toBe(201);
-  const result = (await bootstrap.json()) as { id: string };
-  expect(
-    (await post('/v1/admin/auth/request-verification', { email: 'morgan@example.com' })).status,
-  ).toBe(202);
-  expect((await post('/v1/admin/auth/verify-email', { token: verificationToken() })).status).toBe(
-    200,
-  );
+  const token = new URL(mailer.sent.at(-1)?.url ?? '').searchParams.get('token');
+  if (token === null) throw new Error('Expected an Administrator invitation.');
+  const accepted = await post('/v1/admin/auth/invitations/accept', {
+    token,
+    name: 'Morgan Admin',
+    password: 'Correct-horse-41',
+    passwordConfirmation: 'Correct-horse-41',
+  });
+  expect(accepted.status).toBe(201);
+  const result = (await accepted.json()) as { accepted: boolean };
+  expect(result.accepted).toBe(true);
+  const administrator = await workerEnv.DB.prepare('SELECT id FROM admin_user WHERE email=?')
+    .bind('morgan@example.com')
+    .first<{ id: string }>();
+  if (administrator === null) throw new Error('Expected an Administrator identity.');
   const login = await post('/v1/admin/auth/login', {
     email: 'morgan@example.com',
     password: 'Correct-horse-41',
   });
   expect(login.status).toBe(200);
-  return { cookie: sessionCookieFrom(login), id: result.id };
+  return { cookie: sessionCookieFrom(login), id: administrator.id };
 }
 
 async function seedAdministrator(input: {
@@ -222,6 +261,159 @@ async function emptyBodyHash(): Promise<string> {
 }
 
 describe('Administrator invitation HTTP lifecycle', () => {
+  it('requires Access at the exact isolated destination and creates one invitation under concurrency', async () => {
+    const denied = await initialApp.request(
+      accessDestination,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'first-admin@example.com' }),
+      },
+      testEnv(),
+      executionContext,
+    );
+    expect(denied.status).toBe(403);
+
+    const responses = await Promise.all([
+      requestInitialInvitation('first-admin@example.com'),
+      requestInitialInvitation('first-admin@example.com'),
+    ]);
+    expect(responses.map((response) => response.status).sort()).toEqual([201, 409]);
+    expect(
+      await workerEnv.DB.prepare('SELECT count(*) AS total FROM administrator_invitation').first(),
+    ).toEqual({ total: 1 });
+    expect(
+      await workerEnv.DB.prepare(
+        'SELECT state FROM administrator_initial_invitation WHERE id=1',
+      ).first(),
+    ).toEqual({ state: 'pending' });
+  });
+
+  it('retries the exact initial invitation payload after delivery scheduling fails', async () => {
+    const payloads: string[] = [];
+    let reject = true;
+    const retryableApp = createApp({
+      authMailer: mailer,
+      administratorAccessKeyResolver: () => Promise.resolve(accessPublicKey),
+      administratorMessageScheduler: (payload) => {
+        payloads.push(payload);
+        if (reject) {
+          reject = false;
+          return Promise.resolve('rejected');
+        }
+        return Promise.resolve('accepted');
+      },
+    });
+    expect((await requestInitialInvitation('retry-admin@example.com', retryableApp)).status).toBe(
+      503,
+    );
+    expect((await requestInitialInvitation('retry-admin@example.com', retryableApp)).status).toBe(
+      201,
+    );
+    expect(payloads).toHaveLength(2);
+    expect(payloads[0]).toBe(payloads[1]);
+    expect(
+      await workerEnv.DB.prepare('SELECT count(*) AS total FROM administrator_invitation').first(),
+    ).toEqual({ total: 1 });
+  });
+
+  it('fails closed for a pre-existing disabled Administrator and contradictory legacy bootstrap rows', async () => {
+    await seedAdministrator({
+      id: 'disabled-initial-admin',
+      email: 'disabled@example.com',
+      verified: false,
+      password: null,
+      state: 'disabled',
+    });
+    expect((await requestInitialInvitation('first@example.com')).status).toBe(409);
+    expect(
+      await workerEnv.DB.prepare('SELECT count(*) AS total FROM administrator_invitation').first(),
+    ).toEqual({ total: 0 });
+
+    await workerEnv.DB.prepare('DELETE FROM administrator_access_state').run();
+    await workerEnv.DB.prepare('DELETE FROM admin_user').run();
+    await workerEnv.DB.prepare(
+      "INSERT INTO admin_bootstrap_guard (id,owner_nonce,expires_at,completed_at) VALUES (1,'legacy-contradiction',0,NULL)",
+    ).run();
+    const conflict = await requestInitialInvitation('first@example.com');
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toMatchObject({ code: 'admin-bootstrap-state-conflict' });
+    expect(
+      await workerEnv.DB.prepare('SELECT count(*) AS total FROM administrator_invitation').first(),
+    ).toEqual({ total: 0 });
+  });
+
+  it('accepts the initial invitation through the ordinary one-time flow and durably closes rollback bootstrap', async () => {
+    const created = await requestInitialInvitation('first-admin@example.com');
+    expect(created.status).toBe(201);
+    const token = new URL(mailer.sent.at(-1)?.url ?? '').searchParams.get('token');
+    if (token === null) throw new Error('Expected a first Administrator invitation.');
+    const accepted = await post('/v1/admin/auth/invitations/accept', {
+      token,
+      name: 'First Admin',
+      password: 'Correct-horse-41',
+      passwordConfirmation: 'Correct-horse-41',
+    });
+    expect(accepted.status).toBe(201);
+    expect(
+      await workerEnv.DB.prepare(
+        'SELECT state,completed_at FROM administrator_initial_invitation WHERE id=1',
+      ).first(),
+    ).toMatchObject({ state: 'completed' });
+    expect(
+      await workerEnv.DB.prepare(
+        'SELECT winner_user_id,verification_status FROM admin_bootstrap_guard WHERE id=1',
+      ).first(),
+    ).toMatchObject({ verification_status: 'invitation-accepted' });
+    expect((await requestInitialInvitation('other@example.com')).status).toBe(409);
+    const login = await post('/v1/admin/auth/login', {
+      email: 'first-admin@example.com',
+      password: 'Correct-horse-41',
+    });
+    expect(login.status).toBe(200);
+    const audit = await initialApp.request(
+      '/v1/admin/audit-events?action=administrator-invitation-created',
+      { headers: { cookie: sessionCookieFrom(login) } },
+      testEnv(),
+      executionContext,
+    );
+    expect(audit.status).toBe(200);
+    expect(await audit.json()).toMatchObject({
+      items: [{ actor: { realm: 'operator' }, type: 'administrator-invitation-created' }],
+    });
+  });
+
+  it('refuses to complete an initial invitation if any Administrator appears before acceptance', async () => {
+    expect((await requestInitialInvitation('first-admin@example.com')).status).toBe(201);
+    const token = new URL(mailer.sent.at(-1)?.url ?? '').searchParams.get('token');
+    if (token === null) throw new Error('Expected an initial invitation token.');
+    await seedAdministrator({
+      id: 'late-disabled-administrator',
+      email: 'already-admin@example.com',
+      verified: false,
+      password: null,
+      state: 'disabled',
+    });
+
+    const accepted = await post('/v1/admin/auth/invitations/accept', {
+      token,
+      name: 'Would Be First Admin',
+      password: 'Correct-horse-41',
+      passwordConfirmation: 'Correct-horse-41',
+    });
+    expect(accepted.status).toBe(404);
+    expect(
+      await workerEnv.DB.prepare(
+        "SELECT count(*) AS total FROM admin_user WHERE lower(email)='first-admin@example.com'",
+      ).first(),
+    ).toEqual({ total: 0 });
+    expect(
+      await workerEnv.DB.prepare(
+        "SELECT state FROM administrator_invitation WHERE normalized_email='first-admin@example.com'",
+      ).first(),
+    ).toEqual({ state: 'pending' });
+  });
+
   it('masks short and Unicode-normalized addresses without exposing full addresses or identity substrings', () => {
     expect(maskInvitationEmail('a@x.io')).toBe('*@****');
     const source = 'e\u0301clair@exämple.com';
@@ -463,7 +655,7 @@ describe('Administrator invitation HTTP lifecycle', () => {
       ).toEqual({ n: 0 });
       expect(
         await workerEnv.DB.prepare(
-          "SELECT count(*) AS n FROM identity_event WHERE type='administrator-invitation-created'",
+          "SELECT count(*) AS n FROM identity_event WHERE type='administrator-invitation-created' AND metadata<>'{\"initial\":true}'",
         ).first(),
       ).toEqual({ n: 0 });
     } finally {
@@ -609,7 +801,7 @@ describe('Administrator invitation HTTP lifecycle', () => {
       "SELECT count(*) AS total FROM admin_user WHERE lower(email)='concurrent-accept@example.com'",
     ).first<{ total: number }>();
     const acceptedEvents = await workerEnv.DB.prepare(
-      "SELECT count(*) AS total FROM identity_event WHERE type='administrator-invitation-accepted'",
+      "SELECT count(*) AS total FROM identity_event WHERE type='administrator-invitation-accepted' AND subject_id IN (SELECT id FROM admin_user WHERE lower(email)='concurrent-accept@example.com')",
     ).first<{ total: number }>();
     const credentialCount = await workerEnv.DB.prepare(
       "SELECT count(*) AS total FROM admin_account WHERE provider_id='credential' AND user_id IN (SELECT id FROM admin_user WHERE lower(email)='concurrent-accept@example.com')",
@@ -1002,7 +1194,7 @@ describe('Administrator invitation HTTP lifecycle', () => {
         ).toEqual({ n: 0 });
         expect(
           await workerEnv.DB.prepare(
-            "SELECT count(*) AS n FROM identity_event WHERE type='administrator-invitation-accepted'",
+            "SELECT count(*) AS n FROM identity_event WHERE type='administrator-invitation-accepted' AND subject_id IN (SELECT id FROM admin_user WHERE lower(email)='rollback-accept@example.com')",
           ).first(),
         ).toEqual({ n: 0 });
       } finally {
@@ -1013,12 +1205,16 @@ describe('Administrator invitation HTTP lifecycle', () => {
 });
 
 beforeAll(async () => {
+  const accessKeys = await generateKeyPair('RS256');
+  accessPrivateKey = accessKeys.privateKey;
+  accessPublicKey = accessKeys.publicKey;
   await applyD1Migrations(workerEnv.DB, testMigrations);
 });
 
 beforeEach(async () => {
   const db = workerEnv.DB;
   await db.batch([
+    db.prepare('DELETE FROM administrator_initial_invitation'),
     db.prepare('DELETE FROM administrator_invitation'),
     db.prepare('DELETE FROM password_policy_override'),
     db.prepare('DELETE FROM identity_event'),

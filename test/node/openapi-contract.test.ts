@@ -76,10 +76,10 @@ describe('generated OpenAPI artifact', () => {
       'POST /v1/admin/users/{userId}/deletion-requests/{requestId}/erase',
       'GET /v1/admin/users/{userId}/account-details',
       'PATCH /v1/admin/users/{userId}/account-details',
-      'POST /v1/admin/auth/bootstrap',
     ].sort();
 
     expect(actual).toEqual(approved);
+    expect(document.paths['/v1/operations/administrator-invitation']).toBeDefined();
     expect(Object.keys(document.paths).some((path) => path.startsWith('/api/auth'))).toBe(false);
     expect(Object.keys(document.paths).some((path) => path.startsWith('/v1/admin/api/auth'))).toBe(
       false,

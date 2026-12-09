@@ -4,6 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../app.js';
 import type { Env } from '../../env.js';
 import { InMemoryAuthMailer } from './mailer.js';
+import { seedFixtureAdministrator } from '../../../test/fixtures/administrator.js';
 
 // Seam under test (ticket #77, ADR-0011): the public HTTP boundary of the
 // built Worker inside the Cloudflare Workers runtime with the isolated test
@@ -173,12 +174,17 @@ describe('application-owned mail action URLs', () => {
 
 describe('service-owned fallback browser pages', () => {
   it('serves Administrator verification through the explicit Admin realm action route', async () => {
-    const bootstrap = await post('/v1/admin/auth/bootstrap', {
+    await seedFixtureAdministrator({
+      db: workerEnv.DB,
       name: 'Action Admin',
       email: 'action-admin@example.com',
       password: 'Correct-horse-41',
+      verified: false,
     });
-    expect(bootstrap.status).toBe(201);
+    expect(
+      (await post('/v1/admin/auth/request-verification', { email: 'action-admin@example.com' }))
+        .status,
+    ).toBe(202);
     await waitForVerificationMessages(1);
     const actionUrl = new URL(mailer.sent.at(-1)?.url ?? '');
     expect(actionUrl.pathname).toBe('/auth-actions/admin/verify-email');
@@ -258,12 +264,14 @@ describe('service-owned fallback browser pages', () => {
     const email = 'same-realm@example.com';
     const adminPassword = 'Admin-old-horse-41';
     const readerPassword = 'Reader-old-horse-41';
-    const adminBootstrap = await post('/v1/admin/auth/bootstrap', {
+    await seedFixtureAdministrator({
+      db: workerEnv.DB,
       name: 'Fallback Admin',
       email,
       password: adminPassword,
+      verified: false,
     });
-    expect(adminBootstrap.status).toBe(201);
+    expect((await post('/v1/admin/auth/request-verification', { email })).status).toBe(202);
     const adminVerificationToken = new URL(mailer.sent.at(-1)?.url ?? '').searchParams.get('token');
     expect(
       (await post('/v1/admin/auth/verify-email', { token: adminVerificationToken })).status,

@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { chromium, type Browser, type Page, type Request as BrowserRequest } from 'playwright-core';
+import { hashPassword } from 'better-auth/crypto';
 import {
   AdminAdministratorMessageSchema,
   AdminReaderDetailSchema,
@@ -897,7 +898,6 @@ export async function runAdminBrowserTest(): Promise<void> {
     const unverified = 'qa-unverified@example.com';
     const lifecycleReader = 'qa-lifecycle-reader@example.com';
     for (const [path, name, email] of [
-      ['/v1/admin/auth/bootstrap', 'QA Administrator', admin],
       ['/v1/auth/register', 'QA User', regular],
       ['/v1/auth/register', 'QA Unverified', unverified],
     ]) {
@@ -909,6 +909,14 @@ export async function runAdminBrowserTest(): Promise<void> {
       assert(response.status === 201, 'fixture created through public HTTP');
       await response.arrayBuffer();
     }
+    const adminId = 'qa-admin-fixture';
+    const adminPasswordHash = await hashPassword(password);
+    await sql(
+      `INSERT INTO admin_user (id,name,email,email_verified,created_at,updated_at,role,banned) ` +
+        `VALUES ('${adminId}','QA Administrator','${admin}',1,unixepoch(),unixepoch(),'admin',0); ` +
+        `INSERT INTO admin_account (id,account_id,provider_id,user_id,password,created_at,updated_at) ` +
+        `VALUES ('qa-admin-credential','${adminId}','credential','${adminId}','${adminPasswordHash}',unixepoch(),unixepoch())`,
+    );
     // Actual verify-email transitions are covered by Workers-runtime tests.
     await sql(`UPDATE "admin_user" SET email_verified = 1 WHERE email = '${admin}'`);
     await sql(`UPDATE "user" SET email_verified = 1 WHERE email = '${regular}'`);

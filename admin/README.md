@@ -95,11 +95,12 @@ npm run db:local:migrate
 npm run dev:local
 ```
 
-Open `http://localhost:8787/admin/`. Use `npm run admin:bootstrap`; that one command
-creates the first administrator and requests its verification email. Complete the
-existing verification procedure to prepare a local administrator. If delivery
-fails, use the request-verification operation to resend. Local mail is a
-metadata-only sink; use the isolated browser test for automated fixture setup.
+Open `http://localhost:8787/admin/`. Anonymous first-Administrator bootstrap is
+retired. The Access-protected invitation command remains disabled until an
+environment has an explicitly approved Cloudflare Access issuer, audience, and
+exact destination; this repository intentionally configures none. Use isolated
+test fixtures for automated local administrator setup. Local mail is a
+metadata-only sink.
 For frontend live reload, run `npm run dev --workspace admin` alongside the
 Worker; Vite proxies `/v1` and `/auth-actions` to the local Worker.
 

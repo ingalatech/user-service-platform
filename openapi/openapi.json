@@ -1885,6 +1885,7 @@
                 "enum": [
                   "administrator",
                   "anonymous",
+                  "operator",
                   "reader"
                 ]
               }
@@ -3379,74 +3380,6 @@
         },
         "additionalProperties": false
       },
-      "AdminBootstrapResult": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "example": "abc123"
-          },
-          "email": {
-            "type": "string",
-            "maxLength": 254,
-            "format": "email",
-            "example": "ada@example.com"
-          },
-          "realm": {
-            "type": "string",
-            "enum": [
-              "administrator"
-            ],
-            "example": "administrator"
-          },
-          "role": {
-            "type": "string",
-            "enum": [
-              "admin"
-            ],
-            "example": "admin"
-          },
-          "emailVerified": {
-            "type": "boolean",
-            "example": false
-          }
-        },
-        "required": [
-          "id",
-          "email",
-          "realm",
-          "role",
-          "emailVerified"
-        ]
-      },
-      "AdminBootstrapRequest": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200,
-            "example": "Ada Lovelace"
-          },
-          "email": {
-            "type": "string",
-            "maxLength": 254,
-            "format": "email",
-            "example": "ada@example.com"
-          },
-          "password": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 128,
-            "example": "Correct-horse-41"
-          }
-        },
-        "required": [
-          "name",
-          "email",
-          "password"
-        ]
-      },
       "RegisterWithoutNameRequest": {
         "type": "object",
         "properties": {
@@ -3836,6 +3769,59 @@
           },
           "503": {
             "description": "delivery-scheduling-failed: invitation remains pending and the same key may retry scheduling.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/operations/administrator-invitation": {
+      "post": {
+        "operationId": "requestInitialAdministratorInvitation",
+        "summary": "Request the one-time initial Administrator invitation",
+        "description": "Requires a valid Cloudflare Access JWT for the exact environment-specific application and destination. The Worker creates an ordinary Administrator invitation only while the initial invitation remains open and no Administrator exists.",
+        "tags": [
+          "identity"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminAdministratorInvitationCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The initial invitation was created or delivery was recovered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "requested": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    }
+                  },
+                  "required": [
+                    "requested"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Access authorization, legacy state or invitation failure.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8739,88 +8725,6 @@
           },
           "default": {
             "description": "Validation, authorization or lookup failure as RFC 9457 Problem Details.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IdentityProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/admin/auth/bootstrap": {
-      "post": {
-        "operationId": "bootstrapAdministrator",
-        "summary": "Bootstrap the first administrator",
-        "description": "Creates the first administrative User through the auth engine after migrations, using explicit operator-supplied credentials. Succeeds only while no administrator exists; repeats and conflicting identities fail with stable machine codes instead of duplicating privileged accounts. The bootstrapped administrator remains subject to the deployment email verification policy before signing in. Creation schedules its first verification message; delivery failure does not undo the administrator. A concurrent active bootstrap may return a retryable 409 while its lease is still held.",
-        "tags": [
-          "identity"
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AdminBootstrapRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "The first administrator was created and verification was requested.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AdminBootstrapResult"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Bootstrap failure as RFC 9457 Problem Details.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IdentityProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/auth/admin/bootstrap": {
-      "post": {
-        "operationId": "bootstrapAdmin",
-        "summary": "Bootstrap the first administrator (deprecated path)",
-        "description": "Deprecated compatibility alias for POST /v1/admin/auth/bootstrap. The request, authorization, first-Administrator claim and storage all belong exclusively to the Administrator realm.",
-        "tags": [
-          "admin"
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AdminBootstrapRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "The first Administrator was created and verification was requested.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AdminBootstrapResult"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Bootstrap failure as RFC 9457 Problem Details.",
             "content": {
               "application/problem+json": {
                 "schema": {

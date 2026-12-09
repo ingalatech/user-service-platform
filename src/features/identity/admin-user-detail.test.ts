@@ -10,6 +10,7 @@ import {
   requestReaderMessage,
 } from './admin-reader-email.js';
 import { InMemoryAuthMailer } from './mailer.js';
+import { seedAndLoginFixtureAdministrator } from '../../../test/fixtures/administrator.js';
 
 // Seam under test (ticket #126, ADR-0011): the public HTTP boundary of the
 // built Worker, executed inside the Cloudflare Workers runtime with the
@@ -178,24 +179,17 @@ async function userIdForCookie(cookie: string, administrator = false): Promise<s
 async function bootstrapVerifiedAdmin(
   email = 'admin@example.com',
 ): Promise<{ cookie: string; adminId: string }> {
-  const bootstrapRes = await post('/v1/admin/auth/bootstrap', {
+  const administrator = await seedAndLoginFixtureAdministrator({
+    db: workerEnv.DB,
     name: 'Ada Admin',
     email,
     password: 'Correct-horse-41',
+    login: () => post('/v1/admin/auth/login', { email, password: 'Correct-horse-41' }),
   });
-  expect(bootstrapRes.status).toBe(201);
-  await verifyEmailAddress(email, true);
-  const loginRes = await post('/v1/admin/auth/login', {
-    email,
-    password: 'Correct-horse-41',
-  });
-  expect(loginRes.status).toBe(200);
-  const cookie = sessionCookieFrom(loginRes);
-  expect(cookie).not.toBeNull();
-  if (cookie === null) {
-    throw new Error('Expected a session cookie for the verified administrator.');
-  }
-  return { cookie, adminId: await userIdForCookie(cookie, true) };
+  return {
+    cookie: administrator.cookie,
+    adminId: await userIdForCookie(administrator.cookie, true),
+  };
 }
 
 async function verifiedRegularCookie(

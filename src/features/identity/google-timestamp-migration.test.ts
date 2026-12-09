@@ -5,6 +5,7 @@ import { createApp } from '../../app.js';
 import type { Env } from '../../env.js';
 import { AdminReaderDetailSchema } from './contract.js';
 import { InMemoryAuthMailer } from './mailer.js';
+import { seedAndLoginFixtureAdministrator } from '../../../test/fixtures/administrator.js';
 
 const db = env.DB;
 const migrations = env.TEST_MIGRATIONS as D1Migration[];
@@ -158,41 +159,23 @@ async function readAccountTimes(
 
 async function bootstrapAdministratorCookie(): Promise<string> {
   const email = 'timestamp-repair-admin@example.test';
-  const post = async (path: string, body: unknown): Promise<Response> =>
-    app.request(
-      path,
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      },
-      testEnv(),
-    );
-  const bootstrap = await post('/v1/admin/auth/bootstrap', {
+  const administrator = await seedAndLoginFixtureAdministrator({
+    db,
     name: 'Migration Admin',
     email,
     password: 'Correct-horse-41',
+    login: async () =>
+      app.request(
+        '/v1/admin/auth/login',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ email, password: 'Correct-horse-41' }),
+        },
+        testEnv(),
+      ),
   });
-  if (bootstrap.status !== 201) throw new Error('Expected Administrator bootstrap.');
-  const requested = await post('/v1/admin/auth/request-verification', { email });
-  if (requested.status !== 202) throw new Error('Expected Administrator verification.');
-  const message = mailer.sent.at(-1);
-  if (message === undefined) throw new Error('Expected the captured verification email.');
-  const token = new URL(message.url).searchParams.get('token');
-  if (token === null) throw new Error('Expected a verification token.');
-  const verified = await post('/v1/admin/auth/verify-email', { token });
-  if (verified.status !== 200) throw new Error('Expected Administrator email verification.');
-  const login = await post('/v1/admin/auth/login', {
-    email,
-    password: 'Correct-horse-41',
-  });
-  if (login.status !== 200) throw new Error('Expected Administrator login.');
-  const cookie = login.headers
-    .getSetCookie()
-    .map((value) => value.split(';', 1)[0] ?? '')
-    .find((value) => value.startsWith('rch-admin.session_token='));
-  if (cookie === undefined) throw new Error('Expected an Administrator session cookie.');
-  return cookie;
+  return administrator.cookie;
 }
 
 async function expectPriorWorkerAdminProjection(

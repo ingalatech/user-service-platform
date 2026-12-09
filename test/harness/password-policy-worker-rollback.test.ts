@@ -8,6 +8,7 @@ import type { D1Database } from '@cloudflare/workers-types';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestHarness, type TestHarness } from 'wrangler';
 import { AdminPasswordPolicyHistorySchema } from '../../src/features/identity/contract.js';
+import { seedFixtureAdministrator } from '../fixtures/administrator.js';
 
 const execFileAsync = promisify(execFile);
 const PRE_364_WORKER_SHA = '69587f35fda61a2a743aa33cfd81c5c9ea942979';
@@ -82,16 +83,13 @@ async function readBody(response: Response): Promise<Record<string, unknown>> {
 }
 
 async function createAdministrator(server: TestHarness): Promise<string> {
-  const bootstrap = await server.fetch('/v1/admin/auth/bootstrap', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      name: 'Policy Compatibility Admin',
-      email: 'policy-compatibility@example.test',
-      password: 'Correct-horse-41',
-    }),
+  const { DB } = await server.getWorker<{ DB: D1Database }>().getEnv();
+  await seedFixtureAdministrator({
+    db: DB,
+    name: 'Policy Compatibility Admin',
+    email: 'policy-compatibility@example.test',
+    password: 'Correct-horse-41',
   });
-  expect(bootstrap.status).toBe(201);
 
   const login = await server.fetch('/v1/admin/auth/login', {
     method: 'POST',

@@ -5,6 +5,7 @@ import { createApp } from '../../app.js';
 import type { Env } from '../../env.js';
 import { createIdentityRuntime } from './identity-runtime.js';
 import { InMemoryAuthMailer } from './mailer.js';
+import { seedAndLoginFixtureAdministrator } from '../../../test/fixtures/administrator.js';
 
 // Seam under test (ticket #93, ADR-0011): the public HTTP boundary of the built
 // Worker with a sandbox-like mail configuration. Anonymous session reads must
@@ -165,7 +166,6 @@ describe('sandbox-like anonymous session reads (ticket #93)', () => {
     );
     expect(loginRes.status).toBe(200);
     const cookie = sessionCookieFrom(loginRes);
-    expect(cookie).not.toBeNull();
 
     // The session read runs on an app without an injected mailer and without
     // SMTP provider credentials: it must still resolve the same
@@ -196,57 +196,31 @@ describe('sandbox-like anonymous session reads (ticket #93)', () => {
       AUTH_READER_STATE_AUDIENCE: 'identity-reader-state',
       AUTH_READER_STATE_TTL_SECONDS: '900',
     });
-    const bootstrap = await setupApp.request(
-      '/v1/admin/auth/bootstrap',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          name: 'Runtime Administrator',
-          email: 'runtime-admin@example.com',
-          password: 'Correct-horse-41',
-        }),
-      },
-      environment,
-    );
-    expect(bootstrap.status).toBe(201);
-    const administrator = (await bootstrap.json()) as { id: string };
-    await waitForVerificationMessage(mailer);
-    const verificationToken = new URL(mailer.sent[0]?.url ?? '').searchParams.get('token');
-    expect(verificationToken).not.toBeNull();
-    const verify = await setupApp.request(
-      '/v1/admin/auth/verify-email',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ token: verificationToken }),
-      },
-      environment,
-    );
-    expect(verify.status).toBe(200);
-    const login = await setupApp.request(
-      '/v1/admin/auth/login',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          email: 'runtime-admin@example.com',
-          password: 'Correct-horse-41',
-        }),
-      },
-      environment,
-    );
-    expect(login.status).toBe(200);
-    const cookie = sessionCookieFrom(login);
+    const administrator = await seedAndLoginFixtureAdministrator({
+      db: workerEnv.DB,
+      name: 'Runtime Administrator',
+      email: 'runtime-admin@example.com',
+      password: 'Correct-horse-41',
+      login: async () =>
+        setupApp.request(
+          '/v1/admin/auth/login',
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              email: 'runtime-admin@example.com',
+              password: 'Correct-horse-41',
+            }),
+          },
+          environment,
+        ),
+    });
+    const cookie = administrator.cookie;
     expect(cookie).not.toBeNull();
 
     const noMailRuntime = createApp();
     const request = async (path: string): Promise<Response> =>
-      await noMailRuntime.request(
-        path,
-        { method: 'GET', headers: { cookie: cookie ?? '' } },
-        environment,
-      );
+      await noMailRuntime.request(path, { method: 'GET', headers: { cookie } }, environment);
     expect((await request('/v1/me')).status).toBe(401);
     expect((await request('/v1/admin/me')).status).toBe(200);
     expect((await request('/v1/admin/users')).status).toBe(200);
@@ -256,7 +230,7 @@ describe('sandbox-like anonymous session reads (ticket #93)', () => {
       '/v1/auth/reader-state',
       {
         method: 'POST',
-        headers: { cookie: cookie ?? '', 'content-type': 'application/json' },
+        headers: { cookie, 'content-type': 'application/json' },
         body: JSON.stringify({}),
       },
       environment,

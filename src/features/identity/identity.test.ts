@@ -467,10 +467,6 @@ describe('POST /v1/auth/register', () => {
         path: '/v1/auth/reset-password',
         body: { token: 'synthetic-reset-token', newPassword: 'Ab1!' },
       },
-      {
-        path: '/v1/auth/admin/bootstrap',
-        body: { name: 'Policy Admin', email: 'policy-admin@example.com', password: 'Ab1!' },
-      },
     ] as const;
 
     const results = await Promise.all(
@@ -482,12 +478,8 @@ describe('POST /v1/auth/register', () => {
         return (await response.json()) as Record<string, unknown>;
       }),
     );
-    const [registrationProblem, resetProblem, bootstrapProblem] = results;
-    if (
-      registrationProblem === undefined ||
-      resetProblem === undefined ||
-      bootstrapProblem === undefined
-    ) {
+    const [registrationProblem, resetProblem] = results;
+    if (registrationProblem === undefined || resetProblem === undefined) {
       throw new Error('Expected a password-policy problem from each credential operation.');
     }
 
@@ -498,22 +490,9 @@ describe('POST /v1/auth/register', () => {
     };
     const registrationDetails = withoutInstance(registrationProblem);
     const resetDetails = withoutInstance(resetProblem);
-    const bootstrapDetails = withoutInstance(bootstrapProblem);
     expect(resetDetails).toEqual(registrationDetails);
-    expect(bootstrapDetails).toMatchObject({
-      ...registrationDetails,
-      passwordPolicy: {
-        minLength: 15,
-        maxLength: 128,
-        minUppercase: 1,
-        minLowercase: 0,
-        minDigits: 1,
-        minSymbols: 1,
-      },
-    });
     expect(registrationProblem.instance).toBe('/v1/auth/register');
     expect(resetProblem.instance).toBe('/v1/auth/reset-password');
-    expect(bootstrapProblem.instance).toBe('/v1/auth/admin/bootstrap');
     expect(registrationDetails).toEqual({
       type: 'urn:problem:password-policy-violation',
       title: 'Password does not meet policy',

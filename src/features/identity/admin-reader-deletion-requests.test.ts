@@ -7,6 +7,7 @@ import type { Env } from '../../env.js';
 import { InMemoryAuthMailer } from './mailer.js';
 import { eraseReader } from './admin-reader-erasure.js';
 import { createIdentityRuntime } from './identity-runtime.js';
+import { seedAndLoginFixtureAdministrator } from '../../../test/fixtures/administrator.js';
 
 const workerEnv = env as typeof env & { readonly FILES: R2Bucket };
 const migrations = env.TEST_MIGRATIONS as D1Migration[];
@@ -66,28 +67,17 @@ function cookieFrom(response: Response): string {
 
 async function bootstrapAdministrator(): Promise<string> {
   const email = 'deletion-admin@example.com';
-  expect(
-    (
-      await request('/v1/admin/auth/bootstrap', 'POST', {
-        body: { name: 'Deletion Admin', email, password: 'Correct-horse-41' },
-      })
-    ).status,
-  ).toBe(201);
-  expect(
-    (await request('/v1/admin/auth/request-verification', 'POST', { body: { email } })).status,
-  ).toBe(202);
-  expect(
-    (
-      await request('/v1/admin/auth/verify-email', 'POST', {
-        body: { token: tokenFromLastMessage() },
-      })
-    ).status,
-  ).toBe(200);
-  const login = await request('/v1/admin/auth/login', 'POST', {
-    body: { email, password: 'Correct-horse-41' },
+  const administrator = await seedAndLoginFixtureAdministrator({
+    db: workerEnv.DB,
+    name: 'Deletion Admin',
+    email,
+    password: 'Correct-horse-41',
+    login: () =>
+      request('/v1/admin/auth/login', 'POST', {
+        body: { email, password: 'Correct-horse-41' },
+      }),
   });
-  expect(login.status).toBe(200);
-  return cookieFrom(login);
+  return administrator.cookie;
 }
 
 async function registerReader(email = 'deletion-reader@example.com'): Promise<{

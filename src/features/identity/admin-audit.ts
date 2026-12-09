@@ -296,13 +296,15 @@ function projectEvent(row: AuditRow): AdminAuditEvent | null {
   const actor =
     row.actor_realm === 'administrator' && isOpaqueIdentifier(row.actor_id)
       ? { id: row.actor_id, realm: 'administrator' as const }
-      : row.actor_realm === 'anonymous' &&
-          row.actor_id === 'anonymous' &&
-          row.type === 'administrator-invitation-attempt'
-        ? { realm: 'anonymous' as const }
-        : row.actor_realm === 'reader' && row.actor_id === '[redacted]' && redacted
-          ? { realm: 'reader' as const }
-          : null;
+      : row.actor_realm === 'operator' && isOpaqueIdentifier(row.actor_id)
+        ? { id: row.actor_id, realm: 'operator' as const }
+        : row.actor_realm === 'anonymous' &&
+            row.actor_id === 'anonymous' &&
+            row.type === 'administrator-invitation-attempt'
+          ? { realm: 'anonymous' as const }
+          : row.actor_realm === 'reader' && row.actor_id === '[redacted]' && redacted
+            ? { realm: 'reader' as const }
+            : null;
   if (
     !ADMIN_AUDIT_EVENT_ALLOWLIST.some(
       (event) => event.version === row.version && event.type === row.type,
@@ -353,7 +355,7 @@ async function fetchAuditRows(input: {
   readonly limit: number;
 }): Promise<AuditRow[]> {
   const conditions = [
-    "(event.actor_realm = 'administrator' OR (event.actor_realm = 'anonymous' AND event.actor_id = 'anonymous' AND event.type = 'administrator-invitation-attempt') OR (event.actor_realm = 'reader' AND event.actor_id = '[redacted]' AND event.request_id = '[redacted]') OR event.type = 'reader-erasure-completed')",
+    "(event.actor_realm IN ('administrator','operator') OR (event.actor_realm = 'anonymous' AND event.actor_id = 'anonymous' AND event.type = 'administrator-invitation-attempt') OR (event.actor_realm = 'reader' AND event.actor_id = '[redacted]' AND event.request_id = '[redacted]') OR event.type = 'reader-erasure-completed')",
     "event.result IN ('success', 'failure')",
     // These two fields form the cursor key. Keep them safe before encoding a
     // continuation; all other shape failures are handled by projectEvent and
