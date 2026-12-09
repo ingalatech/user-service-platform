@@ -9,7 +9,7 @@ const workerEnv = env;
 const migrations = env.TEST_MIGRATIONS as D1Migration[];
 const email = 'same-email@example.test';
 const readerPassword = 'Reader-horse-41';
-const adminPassword = 'Admin-horse-42';
+const adminPassword = 'Admin-horse-421';
 const mailer = new InMemoryAuthMailer();
 const app = createApp({ authMailer: mailer });
 

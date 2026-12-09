@@ -77,6 +77,7 @@ export async function saveAdminPasswordPolicy(input: {
     revision: nextRevision,
   });
   const policyJson = JSON.stringify(input.policy);
+  const auditEventId = crypto.randomUUID();
   const advanceGeneration =
     current.revision === 0
       ? input.db
@@ -145,7 +146,7 @@ export async function saveAdminPasswordPolicy(input: {
        )`,
     )
     .bind(
-      crypto.randomUUID(),
+      auditEventId,
       occurredAt,
       input.administrator.id,
       input.requestId,
@@ -157,14 +158,23 @@ export async function saveAdminPasswordPolicy(input: {
     );
 
   try {
-    const [generationResult, mutationResult, auditResult] = await input.db.batch([
-      advanceGeneration,
-      overrideMutation,
-      audit,
-    ]);
-    if ((generationResult?.meta.changes ?? 0) !== 1) return { kind: 'stale-revision' };
-    if ((mutationResult?.meta.changes ?? 0) !== 1) return { kind: 'internal-error' };
-    if ((auditResult?.meta.changes ?? 0) !== 1) return { kind: 'internal-error' };
+    await input.db.batch([advanceGeneration, overrideMutation, audit]);
+    const committed = await input.db
+      .prepare(
+        `SELECT 1 AS committed FROM password_policy_generation
+         JOIN password_policy_override ON password_policy_override.id = 1
+         JOIN identity_event ON identity_event.request_id = ?
+         WHERE password_policy_generation.id = 1
+           AND password_policy_generation.revision = ?
+           AND password_policy_generation.mutation_token = ?
+           AND password_policy_override.revision = ?
+           AND password_policy_override.mutation_token = ?
+           AND password_policy_override.policy_json = ?
+           AND identity_event.type = 'admin-password-policy-updated'`,
+      )
+      .bind(input.requestId, nextRevision, mutationToken, nextRevision, mutationToken, policyJson)
+      .first<{ committed: number }>();
+    if (committed === null) return { kind: 'stale-revision' };
   } catch {
     return { kind: 'internal-error' };
   }
@@ -258,6 +268,7 @@ export async function resetAdminPasswordPolicy(input: {
     policy: input.deploymentPolicy,
     revision: nextRevision,
   });
+  const auditEventId = crypto.randomUUID();
   const advanceGeneration = input.db
     .prepare(
       `UPDATE password_policy_generation
@@ -292,7 +303,7 @@ export async function resetAdminPasswordPolicy(input: {
         )`,
     )
     .bind(
-      crypto.randomUUID(),
+      auditEventId,
       Date.now(),
       input.administrator.id,
       input.requestId,
@@ -302,14 +313,20 @@ export async function resetAdminPasswordPolicy(input: {
     );
 
   try {
-    const [generationResult, mutationResult, auditResult] = await input.db.batch([
-      advanceGeneration,
-      removeOverride,
-      audit,
-    ]);
-    if ((generationResult?.meta.changes ?? 0) !== 1) return { kind: 'stale-revision' };
-    if ((mutationResult?.meta.changes ?? 0) !== 1) return { kind: 'internal-error' };
-    if ((auditResult?.meta.changes ?? 0) !== 1) return { kind: 'internal-error' };
+    await input.db.batch([advanceGeneration, removeOverride, audit]);
+    const committed = await input.db
+      .prepare(
+        `SELECT 1 AS committed FROM password_policy_generation
+         JOIN identity_event ON identity_event.request_id = ?
+         WHERE password_policy_generation.id = 1
+           AND password_policy_generation.revision = ?
+           AND password_policy_generation.mutation_token = ?
+           AND identity_event.type = 'admin-password-policy-reset'
+           AND NOT EXISTS (SELECT 1 FROM password_policy_override WHERE id = 1)`,
+      )
+      .bind(input.requestId, nextRevision, mutationToken)
+      .first<{ committed: number }>();
+    if (committed === null) return { kind: 'stale-revision' };
   } catch {
     return { kind: 'internal-error' };
   }

@@ -1037,10 +1037,11 @@ export async function runAdminBrowserTest(): Promise<void> {
     await settingsLink.focus();
     await page.keyboard.press('Enter');
     await page.waitForURL('**/admin/settings/password-policy');
-    await page.getByText('Reglas vigentes', { exact: true }).waitFor();
+    await page.getByText('Reglas vigentes para Reader', { exact: true }).waitFor();
     await page.getByText('Origen: Configuración del despliegue', { exact: true }).waitFor();
     assert(
-      (await page.getByRole('button', { name: 'Editar política', exact: true }).count()) === 1 &&
+      (await page.getByRole('button', { name: 'Editar reglas Reader', exact: true }).count()) ===
+        1 &&
         (await page.getByRole('button', { name: 'Ver historial', exact: true }).count()) === 1 &&
         (await page.getByRole('spinbutton').count()) === 0 &&
         (await page.getByRole('heading', { name: 'Historial', exact: true }).count()) === 0,
@@ -1052,18 +1053,18 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page.getByRole('link', { name: 'Política de contraseñas', exact: true }).click();
     await policyFailureStarted;
     const cachedRulesWereVisibleDuringRefetch =
-      (await page.getByText('Reglas vigentes', { exact: true }).count()) === 1 &&
+      (await page.getByText('Reglas vigentes para Reader', { exact: true }).count()) === 1 &&
       (await page.getByText('Longitud mínima', { exact: true }).count()) === 1;
     releasePolicyFailure();
     assert(cachedRulesWereVisibleDuringRefetch, 'cached policy remains available during refetch');
     await page.getByText('No pudimos consultar la política', { exact: true }).waitFor();
     assert(
-      (await page.getByText('Reglas vigentes', { exact: true }).count()) === 0 &&
+      (await page.getByText('Reglas vigentes para Reader', { exact: true }).count()) === 0 &&
         (await page.getByText('Longitud mínima', { exact: true }).count()) === 0,
       'failed refetch hides cached policy values',
     );
     await page.getByRole('button', { name: 'Reintentar', exact: true }).click();
-    await page.getByText('Reglas vigentes', { exact: true }).waitFor();
+    await page.getByText('Reglas vigentes para Reader', { exact: true }).waitFor();
     for (const label of [
       'Longitud mínima',
       'Longitud máxima',
@@ -1075,9 +1076,10 @@ export async function runAdminBrowserTest(): Promise<void> {
       await page.locator('dt').filter({ hasText: label }).waitFor();
     await page.getByText('Origen: Configuración del despliegue', { exact: true }).waitFor();
     await page
-      .getByText('Estas reglas se aplican sólo al crear o reemplazar contraseñas.', {
-        exact: false,
-      })
+      .getByText(
+        'Estas reglas editables se aplican sólo a las cuentas Reader al crear o reemplazar contraseñas. Las cuentas Administrator tienen reglas fijas independientes. Ninguna regla se vuelve a comprobar al iniciar sesión.',
+        { exact: true },
+      )
       .waitFor();
     await page.setViewportSize({ width: 360, height: 740 });
     const mobileWidth = await page.evaluate<number>('window.innerWidth');
@@ -1088,7 +1090,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
     await page.setViewportSize({ width: 1280, height: 800 });
     phase = 'password policy edit and revision conflict';
-    await page.getByRole('button', { name: 'Editar política', exact: true }).click();
+    await page.getByRole('button', { name: 'Editar reglas Reader', exact: true }).click();
     await page.getByRole('spinbutton', { name: 'Longitud mínima', exact: true }).waitFor();
     let policySaveAttempts = 0;
     const saveAttemptCount = () => policySaveAttempts;
@@ -1189,7 +1191,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       'a fresh read sees the competing policy',
     );
 
-    await page.getByRole('button', { name: 'Editar política', exact: true }).click();
+    await page.getByRole('button', { name: 'Editar reglas Reader', exact: true }).click();
     await minimumLength.fill('11');
     await page.getByRole('button', { name: 'Guardar cambios', exact: true }).click();
     await page.getByText('La política cambió mientras la editabas', { exact: true }).waitFor();
@@ -1248,7 +1250,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
 
     phase = 'password policy reset confirmation and conflict';
-    await page.getByRole('button', { name: 'Editar política', exact: true }).click();
+    await page.getByRole('button', { name: 'Editar reglas Reader', exact: true }).click();
     let policyResetAttempts = 0;
     const resetAttemptCount = () => policyResetAttempts;
     page.on('request', (request) => {
@@ -1403,7 +1405,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       `password policy keeps its max-width and aligns its title with the administrator list (${JSON.stringify({ ...policyGeometry, administratorListTitleLeft })})`,
     );
     await page.getByRole('link', { name: 'Política de contraseñas', exact: true }).click();
-    await page.getByText('Reglas vigentes', { exact: true }).waitFor();
+    await page.getByText('Reglas vigentes para Reader', { exact: true }).waitFor();
     await page.setViewportSize({ width: 360, height: 740 });
     const alignedViewsNarrowWidth = await page.evaluate<{ viewport: number; document: number }>(
       `(() => ({ viewport: window.innerWidth, document: document.documentElement.scrollWidth }))()`,

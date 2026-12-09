@@ -5,11 +5,7 @@ import { createApp } from '../../app.js';
 import type { Env } from '../../env.js';
 import type { AuthMailDeliveryResult, AuthMailer, VerificationMessage } from './mailer.js';
 import { InMemoryAuthMailer } from './mailer.js';
-import {
-  PASSWORD_POLICY_BOUNDARY_PASSWORDS,
-  PASSWORD_POLICY_VIOLATIONS,
-  TEST_PASSWORD_POLICY,
-} from './password-policy.test-data.js';
+import { TEST_PASSWORD_POLICY } from './password-policy.test-data.js';
 
 // Seam under test (ticket #59, ADR-0011): the public HTTP boundary of the
 // built Worker, executed inside the Cloudflare Workers runtime with the
@@ -263,7 +259,7 @@ beforeEach(async () => {
 });
 
 describe('POST /v1/admin/auth/bootstrap', () => {
-  it('validates Administrator bootstrap passwords against the effective override', async () => {
+  it('validates Administrator bootstrap passwords against the fixed Administrator policy', async () => {
     await workerEnv.DB.prepare(
       'INSERT INTO password_policy_override (id, policy_json) VALUES (1, ?)',
     )
@@ -279,9 +275,8 @@ describe('POST /v1/admin/auth/bootstrap', () => {
       )
       .run();
     const response = await post(ADMIN_BOOTSTRAP_PATH, adminInput);
-    expect(response.status).toBe(400);
-    expect(await response.json()).toMatchObject({ code: 'password-policy-violation' });
-    expect(await adminCount()).toBe(0);
+    expect(response.status).toBe(201);
+    expect(await adminCount()).toBe(1);
   });
 
   it('creates the first administrator with the admin role through Better Auth APIs', async () => {
@@ -1003,7 +998,7 @@ describe('POST /v1/admin/auth/bootstrap', () => {
     expect(mailer.sent).toHaveLength(0);
   });
 
-  it('enforces every configured password rule and both length boundaries', async () => {
+  it('enforces the fixed Administrator password rules independently of Reader configuration', async () => {
     const policyEnv = {
       AUTH_PASSWORD_MIN_LENGTH: String(TEST_PASSWORD_POLICY.minLength),
       AUTH_PASSWORD_MAX_LENGTH: String(TEST_PASSWORD_POLICY.maxLength),
@@ -1013,7 +1008,13 @@ describe('POST /v1/admin/auth/bootstrap', () => {
       AUTH_PASSWORD_MIN_SYMBOLS: String(TEST_PASSWORD_POLICY.minSymbols),
     };
 
-    for (const [index, violation] of PASSWORD_POLICY_VIOLATIONS.entries()) {
+    const violations = [
+      { rule: 'min-length', password: 'Abcdefghij1!' },
+      { rule: 'min-uppercase', password: 'abcdefghijklmn1!' },
+      { rule: 'min-digits', password: 'Abcdefghijklmn!' },
+      { rule: 'min-symbols', password: 'Abcdefghijklmn1' },
+    ] as const;
+    for (const [index, violation] of violations.entries()) {
       const res = await post(
         ADMIN_BOOTSTRAP_PATH,
         {
@@ -1029,11 +1030,18 @@ describe('POST /v1/admin/auth/bootstrap', () => {
       expect(await res.json()).toMatchObject({
         code: 'password-policy-violation',
         failedRules: [violation.rule],
-        passwordPolicy: TEST_PASSWORD_POLICY,
+        passwordPolicy: {
+          minLength: 15,
+          maxLength: 128,
+          minUppercase: 1,
+          minLowercase: 0,
+          minDigits: 1,
+          minSymbols: 1,
+        },
       });
     }
 
-    for (const [index, password] of PASSWORD_POLICY_BOUNDARY_PASSWORDS.entries()) {
+    for (const [index, password] of ['Abcdefghijk1!xy', `A${'a'.repeat(125)}1!`].entries()) {
       const res = await post(
         ADMIN_BOOTSTRAP_PATH,
         {
@@ -1202,7 +1210,6 @@ describe('POST /v1/admin/auth/bootstrap', () => {
       testEnv(),
     );
     expect(crossOrigin.status).toBe(403);
-
     const updatedPolicy = {
       minLength: 32,
       maxLength: 64,

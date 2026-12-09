@@ -931,15 +931,6 @@ describe('Administrator invitation HTTP lifecycle', () => {
         }),
       )
       .run();
-    const effectivePolicyFailure = await post('/v1/admin/auth/invitations/accept', {
-      token,
-      name: 'Invited Admin',
-      password: 'Correct-horse-42',
-      passwordConfirmation: 'Correct-horse-42',
-    });
-    expect(effectivePolicyFailure.status).toBe(400);
-    await workerEnv.DB.prepare('DELETE FROM password_policy_override').run();
-
     const accepted = await post('/v1/admin/auth/invitations/accept', {
       token,
       name: 'Invited Admin',
@@ -947,6 +938,7 @@ describe('Administrator invitation HTTP lifecycle', () => {
       passwordConfirmation: 'Correct-horse-42',
     });
     expect(accepted.status).toBe(201);
+    await workerEnv.DB.prepare('DELETE FROM password_policy_override').run();
     expect(accepted.headers.get('set-cookie')).toBeNull();
     expect(await accepted.json()).toEqual({ accepted: true });
     expect(

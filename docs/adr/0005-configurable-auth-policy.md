@@ -53,7 +53,16 @@ These are future capabilities, not placeholders that must be implemented in the 
 - Feature slices depend on a small `AuthenticatedUser`/`SessionContext` contract rather than Better Auth internals.
 - Changing auth providers or replacing Better Auth remains materially easier than if its types/configuration leaked through the application.
 - Transactional email delivery becomes a separate infrastructure decision because verification, reset and email-change flows require outbound email.
-- Consumer applications can discover the effective password policy without receiving secrets or Better Auth configuration; administrative editing of that deployment policy remains a separate follow-up.
+- Consumer applications can discover the effective Reader password policy without receiving secrets or Better Auth configuration.
+
+Ticket #364 separates this Reader policy from Administrator credentials. The
+Administrator creation policy is fixed; the editable Reader override is
+projected by the read-only `reader_password_policy_state` view while the legacy
+override and generation tables remain the only write targets. The view has no
+mirror triggers. Rolling back to Worker `69587f3` therefore preserves policy
+write responses but temporarily restores that Worker's prior shared-policy
+behavior. Physical consolidation is deferred until a separately approved
+compatibility cut establishes a newer minimum rollback Worker.
 
 ## Decision record
 

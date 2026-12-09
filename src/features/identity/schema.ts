@@ -1,4 +1,12 @@
-import { check, index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import {
+  check,
+  index,
+  integer,
+  sqliteTable,
+  sqliteView,
+  text,
+  uniqueIndex,
+} from 'drizzle-orm/sqlite-core';
 import { sql } from 'drizzle-orm';
 
 export const passwordPolicyOverride = sqliteTable(
@@ -21,6 +29,14 @@ export const passwordPolicyGeneration = sqliteTable(
   },
   (table) => [check('password_policy_generation_singleton_id', sql`${table.id} = 1`)],
 );
+
+// Logical Reader state projected from the legacy tables during the rollback
+// compatibility window; writes continue to target those tables only.
+export const readerPasswordPolicyState = sqliteView('reader_password_policy_state', {
+  id: integer('id').notNull(),
+  policyJson: text('policy_json'),
+  revision: integer('revision').notNull(),
+}).existing();
 
 // Identity persistence owned by the identity feature slice (ADR-0002,
 // ADR-0004). These tables back Better Auth through its Drizzle adapter; they
