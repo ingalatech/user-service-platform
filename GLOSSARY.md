@@ -29,13 +29,28 @@ operator-attributed events.
 
 ### Initial Administrator Invitation
 
-The one-time, Cloudflare Access-authorized invitation that establishes the
-first Administrator. The recipient chooses their own password through the
+The one-time invitation that establishes the first Administrator in the
+preserved local setup. The recipient chooses their own password through the
 ordinary invitation acceptance flow. A durable singleton fences concurrent
 requests and survives invitation cleanup; a legacy bootstrap guard remains
-closed for rollback compatibility. The operation is disabled unless the
-selected environment has an explicitly configured Access issuer, audience,
-and exact destination.
+closed for rollback compatibility. Remote issuance through Cloudflare Access
+is retired (ticket #365): a still-pending invitation from that flow is
+atomically cancelled by remote direct creation and can no longer be accepted.
+
+### Initial Administrator Creation
+
+The one-time remote creation of the first Administrator by the account
+holder through the operator CLI (`admin:create-first`), authorized by the
+deployment SERVICE_KEY at the canonical destination. The operator confirms
+environment and mailbox and chooses the definitive password in the CLI; the
+Worker creates the account directly in the Administrator realm — no Access,
+invitation, SMTP delivery or seeded password participates — and atomically
+closes the bootstrap in the same durable singleton. The mailbox confirmation
+is an administrative attestation recorded in the audit event, not proof of
+mailbox control; it mints no verification token and never relaxes email
+verification or login for any other account. SERVICE_KEY is a reusable
+service credential that is not an Administrator session; in this delivery it
+authorizes only this creation, and every future use needs its own contract.
 
 ### Administration UI
 

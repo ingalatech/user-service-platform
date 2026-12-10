@@ -219,14 +219,17 @@ SMTP notes:
 
 ## 6. First Administrator invitation
 
-Anonymous bootstrap has been removed. `npm run admin:invite-first -- --env
-sandbox --email admin@example.com` is the operator entry point, but fails closed
-until the selected profile has an explicitly approved Cloudflare Access issuer,
-audience, and exact destination. Neither sandbox nor production is configured
-in this delivery; remote acceptance is pending. Production also requires exact
-`--confirm-destination` and `--confirm-email` values. Do not restore the old
-bootstrap route as a rollback; rollback must preserve its durable guard and
-use the normal invitation acceptance flow.
+Anonymous bootstrap has been removed, and remote issuance through Cloudflare
+Access is retired. Remote creation of the first Administrator is the explicit
+operator CLI `npm run admin:create-first -- --env sandbox --email
+<operator-email>` (see the sandbox release runbook): it confirms environment,
+destination and email, prompts for the deployment `SERVICE_KEY` secret and
+the definitive password without echo, and creates the account directly — no
+Access, invitation, SMTP or seeded password participates. The mailbox
+confirmation is an administrative attestation by the account holder, not
+mailbox verification, and it does not relax verification for any other
+account. `npm run admin:invite-first` is local-only. Do not restore the old
+bootstrap route as a rollback; rollback must preserve its durable guard.
 It does require email/password authentication to remain enabled because the
 operator-supplied bootstrap credential uses that mechanism.
 
@@ -249,10 +252,10 @@ For the approved local first-Administrator flow, use
 the command refuses Wrangler's usual `.wrangler/` state. It obtains only the
 local D1 binding through Wrangler `getPlatformProxy` with `remoteBindings:false`
 and no environment files, calls the same initial-invitation operation used by
-the Access-protected remote route, and sends the ordinary invitation through
-the existing SMTP protocol/template with Node's TCP/TLS connector. It adds no
-HTTP emission route and does not weaken Cloudflare Access remotely. Certificate
-chain and hostname checks remain enabled; there is no TLS-disable option.
+the local setup, and sends the ordinary invitation through the existing SMTP
+protocol/template with Node's TCP/TLS connector. It adds no HTTP emission
+route and no remote path. Certificate chain and hostname checks remain
+enabled; there is no TLS-disable option.
 
 ### Single-command local setup (#373)
 

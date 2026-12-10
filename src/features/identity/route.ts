@@ -18,6 +18,8 @@ import {
   PublicAdministratorInvitationInspectSchema,
   PublicAdministratorInvitationAcceptRequestSchema,
   PublicAdministratorInvitationAcceptSchema,
+  FirstAdministratorCreateSchema,
+  FirstAdministratorCreatedSchema,
   AdminAdministratorMessageRequestSchema,
   AdminAdministratorMessageSchema,
   AdminAuditEventsQuerySchema,
@@ -1141,25 +1143,30 @@ export const adminAdministratorInvitationCreateRoute = createRoute({
     ...adminInvitationCreateProblems,
   },
 });
-export const requestInitialAdministratorInvitationRoute = createRoute({
+// One-time direct creation of the first Administrator (ticket #365). The
+// retired Access-authorized invitation emission route is replaced: this
+// operation requires the deployment SERVICE_KEY in the Authorization header
+// at the exact canonical destination and creates the account directly. No
+// invitation, mailbox verification, recovery, or SMTP delivery participates.
+export const createFirstAdministratorRoute = createRoute({
   method: 'post',
-  path: '/operations/administrator-invitation',
-  operationId: 'requestInitialAdministratorInvitation',
-  summary: 'Request the one-time initial Administrator invitation',
+  path: '/operations/first-administrator',
+  operationId: 'createFirstAdministrator',
+  summary: 'Create the first Administrator with the service key',
   description:
-    'Requires a valid Cloudflare Access JWT for the exact environment-specific application and destination. The Worker creates an ordinary Administrator invitation only while the initial invitation remains open and no Administrator exists.',
+    'Requires Authorization: Bearer SERVICE_KEY at the exact canonical destination of this deployment. The operator is the account holder, attests mailbox control in the request, and chooses the definitive password. Succeeds only once, while no Administrator exists.',
   tags: ['identity'],
   request: {
-    body: { content: { 'application/json': { schema: AdminAdministratorInvitationCreateSchema } } },
+    body: { content: { 'application/json': { schema: FirstAdministratorCreateSchema } } },
   },
   responses: {
     201: {
       content: {
-        'application/json': { schema: z.object({ requested: z.literal(true) }).strict() },
+        'application/json': { schema: FirstAdministratorCreatedSchema },
       },
-      description: 'The initial invitation was created or delivery was recovered.',
+      description: 'The first Administrator was created and the bootstrap closed.',
     },
-    ...problemResponses('Access authorization, legacy state or invitation failure.'),
+    ...problemResponses('Service key, destination, password policy or initial-state failure.'),
   },
 });
 export const adminAdministratorInvitationResendRoute = createRoute({

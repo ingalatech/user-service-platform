@@ -79,7 +79,8 @@ describe('generated OpenAPI artifact', () => {
     ].sort();
 
     expect(actual).toEqual(approved);
-    expect(document.paths['/v1/operations/administrator-invitation']).toBeDefined();
+    expect(document.paths['/v1/operations/first-administrator']).toBeDefined();
+    expect(document.paths['/v1/operations/administrator-invitation']).toBeUndefined();
     expect(Object.keys(document.paths).some((path) => path.startsWith('/api/auth'))).toBe(false);
     expect(Object.keys(document.paths).some((path) => path.startsWith('/v1/admin/api/auth'))).toBe(
       false,
