@@ -241,45 +241,50 @@ describe('create-first-administrator CLI', () => {
     expect(fetched).toBe(false);
   });
 
-  it('aborts before network on password mismatch or policy failure without echoing secrets', async () => {
-    const mismatch = scriptedPrompter([
+  it('retries only the password after policy failure or mismatch and sends only the valid attempt', async () => {
+    const weakPassword = 'weak1!';
+    const mismatchedPassword = 'Different-Horse-99!';
+    const { prompter, calls } = scriptedPrompter([
       'sandbox',
       'admin@example.com',
       'Ada Admin',
       serviceKey,
+      weakPassword,
       password,
-      'Different-Horse-99!',
+      mismatchedPassword,
+      password,
+      password,
     ]);
-    let fetched = false;
-    const fetcher = () => {
-      fetched = true;
-      return Promise.resolve(Response.json({}, { status: 201 }));
-    };
-    await expect(
-      runCreateFirstAdministrator({
-        args: { environment: 'sandbox', email: 'admin@example.com' },
-        prompter: mismatch.prompter,
-        fetcher,
-      }),
-    ).rejects.toThrow(/do not match/);
-    expect(fetched).toBe(false);
+    const requests: Request[] = [];
+    const logs: string[] = [];
+    const result = await runCreateFirstAdministrator({
+      args: { environment: 'sandbox', email: 'admin@example.com' },
+      prompter,
+      log: (line) => logs.push(line),
+      fetcher: (input, init) => {
+        requests.push(new Request(input, init));
+        return Promise.resolve(Response.json({}, { status: 201 }));
+      },
+    });
 
-    const weak = scriptedPrompter([
-      'sandbox',
-      'admin@example.com',
-      'Ada Admin',
-      serviceKey,
-      'weak1!',
-      'weak1!',
+    expect(result.status).toBe(201);
+    expect(calls.filter((call) => call.startsWith('visible:'))).toHaveLength(3);
+    expect(calls.filter((call) => call.startsWith('hidden:'))).toEqual([
+      'hidden:SERVICE_KEY (hidden): ',
+      'hidden:New Administrator password (hidden): ',
+      'hidden:New Administrator password (hidden): ',
+      'hidden:Confirm password (hidden): ',
+      'hidden:New Administrator password (hidden): ',
+      'hidden:Confirm password (hidden): ',
     ]);
-    await expect(
-      runCreateFirstAdministrator({
-        args: { environment: 'sandbox', email: 'admin@example.com' },
-        prompter: weak.prompter,
-        fetcher,
-      }),
-    ).rejects.toThrow(/policy/);
-    expect(fetched).toBe(false);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.headers.get('authorization')).toBe(`Bearer ${serviceKey}`);
+    expect(await requests[0]?.json()).toMatchObject({ password, passwordConfirmation: password });
+    expect(logs.join('\n')).toMatch(/min-length/);
+    expect(logs.join('\n')).toMatch(/do not match/);
+    for (const secret of [serviceKey, weakPassword, mismatchedPassword, password]) {
+      expect(logs.join('\n')).not.toContain(secret);
+    }
   });
 
   it('sends the service key only as a Bearer header and never returns it', async () => {

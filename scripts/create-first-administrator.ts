@@ -282,26 +282,31 @@ export async function runCreateFirstAdministrator(input: {
   if (serviceKey.length === 0) {
     throw new Error('SERVICE_KEY must not be empty. Nothing was sent.');
   }
-  const password = await input.prompter.promptHidden('New Administrator password (hidden): ');
-  const confirmation = await input.prompter.promptHidden('Confirm password (hidden): ');
-  if (password !== confirmation) {
-    throw new Error('Passwords do not match. Nothing was sent.');
-  }
-  const policy = evaluatePasswordPolicy(password, ADMINISTRATOR_PASSWORD_POLICY);
-  if (!policy.valid) {
-    throw new Error(
-      `Password does not meet the fixed Administrator policy (${policy.failedRules.join(', ')}). Nothing was sent.`,
-    );
-  }
+  log('Press Ctrl+C to cancel before submitting.');
+  for (;;) {
+    const password = await input.prompter.promptHidden('New Administrator password (hidden): ');
+    const policy = evaluatePasswordPolicy(password, ADMINISTRATOR_PASSWORD_POLICY);
+    if (!policy.valid) {
+      log(
+        `Password does not meet the Administrator policy (${policy.failedRules.join(', ')}). Try again.`,
+      );
+      continue;
+    }
+    const confirmation = await input.prompter.promptHidden('Confirm password (hidden): ');
+    if (password !== confirmation) {
+      log('Passwords do not match. Try again.');
+      continue;
+    }
 
-  return requestFirstAdministrator({
-    destination: target.destination,
-    email: target.email,
-    name,
-    password,
-    serviceKey,
-    ...(input.fetcher === undefined ? {} : { fetcher: input.fetcher }),
-  });
+    return requestFirstAdministrator({
+      destination: target.destination,
+      email: target.email,
+      name,
+      password,
+      serviceKey,
+      ...(input.fetcher === undefined ? {} : { fetcher: input.fetcher }),
+    });
+  }
 }
 
 async function main(): Promise<void> {
