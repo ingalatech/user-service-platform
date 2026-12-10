@@ -730,6 +730,9 @@ export const PublicAdministratorInvitationInspectSchema = z
     email: z.string().min(3).max(254),
     state: AdministratorInvitationStateSchema,
     expiresAt: z.iso.datetime(),
+    // Optional during the Worker/browser rolling update: older Workers omit
+    // this field, and the client falls back to the fixed Administrator rules.
+    passwordPolicy: PasswordPolicySchema.optional(),
   })
   .strict()
   .openapi('PublicAdministratorInvitationInspect');

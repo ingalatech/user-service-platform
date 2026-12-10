@@ -4,7 +4,6 @@ import { Link, useNavigate } from 'react-router';
 import type {
   AdminAdministratorInvitation,
   AdminAdministratorInvitationList,
-  AuthConfig,
   PublicAdministratorInvitationInspect,
 } from './generated/contracts.js';
 import {
@@ -14,7 +13,6 @@ import {
   createAdminAdministratorInvitation,
   inspectPublicAdministratorInvitation,
   ApiError,
-  publicAuthConfig,
   resendAdminAdministratorInvitation,
 } from './api.js';
 import { Button } from './kit/components/ui/button.js';
@@ -680,8 +678,20 @@ export function AdministratorInvitations() {
 }
 
 type PublicInvitationState = PublicAdministratorInvitationInspect | null;
+type InvitationPasswordPolicy = NonNullable<PublicAdministratorInvitationInspect['passwordPolicy']>;
 
-function passwordRequirements(password: string, policy: AuthConfig['passwordPolicy']): boolean {
+// Compatibility fallback for an older Worker during the rolling contract
+// update. New Workers return the same fixed policy used by accept.
+const ADMINISTRATOR_PASSWORD_POLICY: InvitationPasswordPolicy = {
+  minLength: 15,
+  maxLength: 128,
+  minUppercase: 1,
+  minLowercase: 0,
+  minDigits: 1,
+  minSymbols: 1,
+} as const;
+
+function passwordRequirements(password: string, policy: InvitationPasswordPolicy): boolean {
   const points = Array.from(password);
   const count = (pattern: RegExp) => points.filter((point) => pattern.test(point)).length;
   return (
@@ -713,7 +723,7 @@ export function AcceptAdministratorInvitation() {
   const navigate = useNavigate();
   const invitationToken = publicInvitationToken;
   const [invitation, setInvitation] = useState<PublicInvitationState>(null);
-  const [policy, setPolicy] = useState<AuthConfig['passwordPolicy'] | null>(null);
+  const [policy, setPolicy] = useState<InvitationPasswordPolicy | null>(null);
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
@@ -735,12 +745,7 @@ export function AcceptAdministratorInvitation() {
         if (!active) return;
         setInvitation(result);
         if (result.state === 'pending') {
-          try {
-            const config = await publicAuthConfig();
-            setPolicy(config.passwordPolicy);
-          } catch {
-            setStatus('No pudimos cargar los requisitos actuales de contraseña.');
-          }
+          setPolicy(result.passwordPolicy ?? ADMINISTRATOR_PASSWORD_POLICY);
         }
       } catch (error) {
         if (active) setStatus(publicInvitationMessage(error));
@@ -885,12 +890,11 @@ export function AcceptAdministratorInvitation() {
                         {policy.minLength}–{policy.maxLength} caracteres
                       </li>
                       {policy.minUppercase > 0 ? <li>{policy.minUppercase} mayúscula(s)</li> : null}
-                      {policy.minLowercase > 0 ? <li>{policy.minLowercase} minúscula(s)</li> : null}
                       {policy.minDigits > 0 ? <li>{policy.minDigits} dígito(s)</li> : null}
                       {policy.minSymbols > 0 ? <li>{policy.minSymbols} símbolo(s)</li> : null}
                     </ul>
                   </div>
-                  <Button type="submit" disabled={busy}>
+                  <Button type="submit" disabled={busy || !passwordRequirements(password, policy)}>
                     {busy ? 'Aceptando…' : 'Aceptar invitación'}
                   </Button>
                 </form>
