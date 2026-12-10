@@ -23,10 +23,10 @@ describe('version manifests', () => {
     const manifest = buildVersionManifest(SMTP_PROFILE, PROVENANCE);
 
     expect(JSON.stringify(manifest)).not.toMatch(
-      /BETTER_AUTH_SECRET|RESEND_API_KEY|SMTP_USER|SMTP_PASSWORD|secret-marker/,
+      /BETTER_AUTH_SECRET|RESEND_API_KEY|SMTP_USER|SMTP_PASSWORD|AUTH_GOOGLE_CLIENT_SECRET|secret-marker/,
     );
     expect(manifest.fingerprint).toBe(
-      'f7758a6c252adfba65d9047c75f226a3eb34487b1eae908195d4d7f7203d45c6',
+      '38743b1c7b9e295cd28cc2cda5552cdbaebb362d7bb06333364d6d0c25f29c30',
     );
     expect(
       parseVersionManifest({
@@ -38,6 +38,7 @@ describe('version manifests', () => {
       commit: PROVENANCE.commit,
       fingerprint: manifest.fingerprint,
       mailTransport: 'smtp',
+      googleRedirectEnabled: false,
     });
   });
 
@@ -99,6 +100,15 @@ describe('conditional promotion secret bindings', () => {
       'BETTER_AUTH_SECRET',
       'SMTP_USER',
       'SMTP_PASSWORD',
+    ]);
+  });
+
+  it('requires the Google OAuth client secret only for versions with redirect login enabled', () => {
+    expect(requiredSecretNamesForTransport('smtp', true)).toEqual([
+      'BETTER_AUTH_SECRET',
+      'SMTP_USER',
+      'SMTP_PASSWORD',
+      'AUTH_GOOGLE_CLIENT_SECRET',
     ]);
   });
 

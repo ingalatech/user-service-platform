@@ -138,6 +138,21 @@ does not establish an application-owned end-to-end login capability. Unlinking
 removes only this local association and does not revoke credentials or sessions
 at the remote provider.
 
+### Google OIDC Reader Redirect
+
+An optional web login and registration flow using Google OpenID Connect
+Authorization Code with PKCE. The service binds a short-lived, one-use attempt
+to the initiating browser and exact Consumer Origin, then returns only a
+bounded outcome to that consumer's configured HTTPS completion URL. It accepts
+no `returnTo`; the callback establishes the existing host-only Reader Session
+on the service hostname, which the consumer confirms through `/v1/me`. It is
+separate from GIS/One Tap and does not affect Administrator authentication.
+The redirect restores the existing service-hosted cookie; browser confirmation
+through `/v1/me` depends on the approved same-site consumer/service topology.
+Worker tests that explicitly copy a cookie prove the HTTP identity flow, not
+browser cookie transport. Real-browser acceptance with Google is tracked
+separately; cross-site production activation is not implied.
+
 ### Reader Session
 
 The authoritative Better Auth session for a Reader, stored only in the Reader

@@ -40,6 +40,7 @@ export const AuthConfigSchema = z
       z.object({ enabled: z.literal(false) }).strict(),
       z.object({ enabled: z.literal(true), clientId: z.string().min(1) }).strict(),
     ]),
+    googleRedirect: z.object({ enabled: z.boolean() }).strict(),
   })
   .openapi('AuthConfig');
 
@@ -69,6 +70,13 @@ export const GoogleLoginResultSchema = z
     z.object({ kind: z.literal('registration-disabled') }).strict(),
   ])
   .openapi('GoogleLoginResult');
+
+export const GoogleRedirectStartSchema = z
+  .object({
+    authorizationUrl: z.url({ protocol: /^https$/ }),
+  })
+  .strict()
+  .openapi('GoogleRedirectStart');
 
 export const GoogleLinkNonceRequestSchema = z.object({}).strict().openapi('GoogleLinkNonceRequest');
 

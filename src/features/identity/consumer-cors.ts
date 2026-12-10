@@ -70,6 +70,7 @@ export function areRequestedHeadersAllowed(raw: string | null): boolean {
 // installs the same middleware on its `/auth/register` path. Administrative
 // routes are deliberately excluded — they stay same-origin.
 export const CONSUMER_CORS_PATHS = [
+  '/auth/google/redirect',
   '/account-details',
   '/account-photo',
   '/account-photo/*',

@@ -1032,12 +1032,25 @@
                 "additionalProperties": false
               }
             ]
+          },
+          "googleRedirect": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "enabled"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
           "capabilities",
           "passwordPolicy",
-          "googleLogin"
+          "googleLogin",
+          "googleRedirect"
         ]
       },
       "AuthCapabilities": {
@@ -1163,6 +1176,19 @@
         },
         "required": [
           "credential"
+        ],
+        "additionalProperties": false
+      },
+      "GoogleRedirectStart": {
+        "type": "object",
+        "properties": {
+          "authorizationUrl": {
+            "type": "string",
+            "format": "uri"
+          }
+        },
+        "required": [
+          "authorizationUrl"
         ],
         "additionalProperties": false
       },
@@ -4924,6 +4950,146 @@
           },
           "default": {
             "description": "Credential, nonce, authorization or session failure.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/google/redirect": {
+      "post": {
+        "operationId": "startGoogleReaderRedirectLogin",
+        "summary": "Start Google Reader login by OAuth redirect",
+        "description": "Starts a browser-bound Authorization Code flow for the exact Consumer Origin; accepts no return destination.",
+        "tags": [
+          "identity"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleLoginNonceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Google authorization URL.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleRedirectStart"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Google redirect login is disabled or the Consumer Origin is not registered.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/google/callback": {
+      "get": {
+        "operationId": "completeGoogleReaderRedirectLogin",
+        "summary": "Complete Google Reader OAuth redirect login",
+        "description": "Consumes the browser-bound OAuth attempt and redirects only to its registered Consumer completion URL.",
+        "tags": [
+          "identity"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "required": false,
+            "name": "code",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "required": false,
+            "name": "state",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "required": false,
+            "name": "error",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "required": false,
+            "name": "error_description",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "required": false,
+            "name": "scope",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 32
+            },
+            "required": false,
+            "name": "authuser",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "required": false,
+            "name": "prompt",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "required": false,
+            "name": "iss",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Redirect to the registered consumer completion URL."
+          },
+          "default": {
+            "description": "Invalid, expired, reused, or failed OAuth attempt; invalid callbacks never redirect.",
             "content": {
               "application/problem+json": {
                 "schema": {

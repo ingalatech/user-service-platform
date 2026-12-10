@@ -62,6 +62,7 @@ import {
   GoogleLoginNonceRequestSchema,
   GoogleLoginRequestSchema,
   GoogleLoginResultSchema,
+  GoogleRedirectStartSchema,
   GoogleLinkNonceRequestSchema,
   GoogleLinkNonceSchema,
   GoogleLinkRequestSchema,
@@ -784,6 +785,56 @@ export const googleLoginRoute = createRoute({
       description: 'The standard Reader session cookie was established.',
     },
     ...problemResponses('Credential, nonce, authorization or session failure.'),
+  },
+});
+
+export const googleRedirectStartRoute = createRoute({
+  method: 'post',
+  path: '/auth/google/redirect',
+  operationId: 'startGoogleReaderRedirectLogin',
+  summary: 'Start Google Reader login by OAuth redirect',
+  description:
+    'Starts a browser-bound Authorization Code flow for the exact Consumer Origin; accepts no return destination.',
+  tags: ['identity'],
+  request: { body: { content: { 'application/json': { schema: GoogleLoginNonceRequestSchema } } } },
+  responses: {
+    200: {
+      content: { 'application/json': { schema: GoogleRedirectStartSchema } },
+      description: 'Google authorization URL.',
+    },
+    ...problemResponses(
+      'Google redirect login is disabled or the Consumer Origin is not registered.',
+    ),
+  },
+});
+
+export const googleRedirectCallbackRoute = createRoute({
+  method: 'get',
+  path: '/auth/google/callback',
+  operationId: 'completeGoogleReaderRedirectLogin',
+  summary: 'Complete Google Reader OAuth redirect login',
+  description:
+    'Consumes the browser-bound OAuth attempt and redirects only to its registered Consumer completion URL.',
+  tags: ['identity'],
+  request: {
+    query: z
+      .object({
+        code: z.string().max(4096).optional(),
+        state: z.string().max(256).optional(),
+        error: z.string().max(128).optional(),
+        error_description: z.string().max(512).optional(),
+        scope: z.string().max(512).optional(),
+        authuser: z.string().max(32).optional(),
+        prompt: z.string().max(128).optional(),
+        iss: z.string().max(128).optional(),
+      })
+      .strict(),
+  },
+  responses: {
+    302: { description: 'Redirect to the registered consumer completion URL.' },
+    ...problemResponses(
+      'Invalid, expired, reused, or failed OAuth attempt; invalid callbacks never redirect.',
+    ),
   },
 });
 

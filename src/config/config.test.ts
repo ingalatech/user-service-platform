@@ -329,6 +329,39 @@ describe('resolveEffectiveConfig', () => {
     ).toThrow(/SMTP_SECURE/);
   });
 
+  it('validates exact HTTPS Google redirect and registered consumer completions only when enabled', () => {
+    expect(() => resolveEffectiveConfig({ environment: 'test', runtime: {} })).not.toThrow();
+    const valid = {
+      AUTH_GOOGLE_REDIRECT_ENABLED: 'true',
+      AUTH_GOOGLE_CLIENT_ID: '1234567890-fixture.apps.googleusercontent.com',
+      AUTH_GOOGLE_REDIRECT_URI: 'https://identity.example.test/v1/auth/google/callback',
+      AUTH_GOOGLE_CONSUMER_REDIRECTS: JSON.stringify({
+        'https://consumer.example.test': 'https://consumer.example.test/auth/complete',
+      }),
+      AUTH_CONSUMER_ORIGINS: 'https://consumer.example.test',
+    };
+    expect(() => resolveEffectiveConfig({ environment: 'test', runtime: valid })).not.toThrow();
+    expect(() =>
+      resolveEffectiveConfig({
+        environment: 'test',
+        runtime: {
+          ...valid,
+          AUTH_GOOGLE_CONSUMER_REDIRECTS:
+            '{"https://other.example.test":"https://other.example.test/"}',
+        },
+      }),
+    ).toThrow(/registered Consumer Origin/);
+    expect(() =>
+      resolveEffectiveConfig({
+        environment: 'test',
+        runtime: {
+          ...valid,
+          AUTH_GOOGLE_REDIRECT_URI: 'https://identity.example.test/callback?returnTo=x',
+        },
+      }),
+    ).toThrow(/HTTPS redirect URI/);
+  });
+
   it('never echoes runtime values in validation errors', () => {
     let message = '';
     try {
