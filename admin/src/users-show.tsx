@@ -128,12 +128,6 @@ function UserSummary({
   navigationState: { fromList: string; fromDeletionInbox: boolean } | undefined;
 }) {
   const accessState = record.access.state === 'active' ? 'Activo' : 'Deshabilitado';
-  const effectiveAccess =
-    record.access.effectiveState === 'active'
-      ? 'Permitido'
-      : record.access.effectiveState === 'suspended'
-        ? 'Suspendido'
-        : 'Bloqueado';
   const deletionState =
     record.deletionState === 'pending_review'
       ? 'Pendiente de revisión'
@@ -161,11 +155,6 @@ function UserSummary({
             {record.deletionState !== null ? (
               <SummaryRow label="Solicitud de eliminación" value={deletionState} />
             ) : null}
-            <SummaryRow
-              label="Acceso efectivo"
-              value={effectiveAccess}
-              detail="Describe el acceso al sitio; no garantiza que el usuario pueda iniciar sesión."
-            />
           </dl>
         </CardContent>
       </Card>

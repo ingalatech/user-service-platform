@@ -3212,17 +3212,11 @@ export async function runAdminBrowserTest(): Promise<void> {
         (await page.getByText('Sin solicitud activa', { exact: true }).count()) === 0,
       'Summary omits the deletion-request row when no request is active',
     );
-    await page.getByText('Acceso efectivo', { exact: true }).waitFor();
-    await page.locator('dd').filter({ hasText: 'Permitido' }).waitFor();
     assert(
-      !(await page.locator('body').innerText()).includes(
-        'La verificación del correo, el estado de cuenta y el acceso efectivo son datos distintos.',
-      ),
-      'generic account-state clarification is removed while labels and values remain',
+      (await page.getByText('Acceso efectivo', { exact: true }).count()) === 0 &&
+        (await page.getByText(/no garantiza que el usuario pueda iniciar sesión/i).count()) === 0,
+      'Summary omits the effective-access row and its explanation',
     );
-    await page
-      .getByText(/no garantiza que el usuario pueda iniciar sesión/i, { exact: false })
-      .waitFor();
     await page.getByRole('tab', { name: 'Acceso', exact: true }).click();
     const verificationKeys: string[] = [];
     let rejectVerificationScheduling = true;
@@ -4971,13 +4965,13 @@ export async function runAdminBrowserTest(): Promise<void> {
     assert(
       deletionSummary.includes('Solicitud de eliminación') &&
         deletionSummary.includes('Pendiente de revisión') &&
-        deletionSummary.includes('Acceso efectivo') &&
-        deletionSummary.includes('Suspendido'),
-      'Summary explains active deletion and suspended effective access after reload',
+        !deletionSummary.includes('Acceso efectivo'),
+      'Summary shows the active deletion request without duplicating effective access',
     );
     phase = 'deletion lifecycle after reload';
     await page.getByRole('tab', { name: 'Ciclo de vida', exact: true }).click();
     phase = 'deletion snapshot after reload';
+    await page.getByText(/^Acceso efectivo:\s*Suspendido$/).waitFor();
     await page.getByText('Acceso previo (snapshot): Activo', { exact: true }).waitFor();
     assert(
       await page.getByRole('button', { name: 'Aprobar y eliminar', exact: true }).isEnabled(),
