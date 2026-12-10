@@ -282,14 +282,14 @@ export async function runCreateFirstAdministrator(input: {
   if (serviceKey.length === 0) {
     throw new Error('SERVICE_KEY must not be empty. Nothing was sent.');
   }
+  const policy = ADMINISTRATOR_PASSWORD_POLICY;
+  const requirements = `Use ${String(policy.minLength)}–${String(policy.maxLength)} characters, with at least ${String(policy.minUppercase)} uppercase letter, ${String(policy.minDigits)} digit, and ${String(policy.minSymbols)} symbol.`;
   log('Press Ctrl+C to cancel before submitting.');
+  log(requirements);
   for (;;) {
     const password = await input.prompter.promptHidden('New Administrator password (hidden): ');
-    const policy = evaluatePasswordPolicy(password, ADMINISTRATOR_PASSWORD_POLICY);
-    if (!policy.valid) {
-      log(
-        `Password does not meet the Administrator policy (${policy.failedRules.join(', ')}). Try again.`,
-      );
+    if (!evaluatePasswordPolicy(password, policy).valid) {
+      log(`Password does not meet the requirements. ${requirements}`);
       continue;
     }
     const confirmation = await input.prompter.promptHidden('Confirm password (hidden): ');

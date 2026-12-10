@@ -257,9 +257,19 @@ describe('create-first-administrator CLI', () => {
     ]);
     const requests: Request[] = [];
     const logs: string[] = [];
+    const requirements =
+      'Use 15–128 characters, with at least 1 uppercase letter, 1 digit, and 1 symbol.';
     const result = await runCreateFirstAdministrator({
       args: { environment: 'sandbox', email: 'admin@example.com' },
-      prompter,
+      prompter: {
+        ...prompter,
+        promptHidden: (label) => {
+          if (label.startsWith('New Administrator password')) {
+            expect(logs).toContain(requirements);
+          }
+          return prompter.promptHidden(label);
+        },
+      },
       log: (line) => logs.push(line),
       fetcher: (input, init) => {
         requests.push(new Request(input, init));
@@ -280,7 +290,8 @@ describe('create-first-administrator CLI', () => {
     expect(requests).toHaveLength(1);
     expect(requests[0]?.headers.get('authorization')).toBe(`Bearer ${serviceKey}`);
     expect(await requests[0]?.json()).toMatchObject({ password, passwordConfirmation: password });
-    expect(logs.join('\n')).toMatch(/min-length/);
+    expect(logs).toContain(`Password does not meet the requirements. ${requirements}`);
+    expect(logs.join('\n')).not.toContain('min-length');
     expect(logs.join('\n')).toMatch(/do not match/);
     for (const secret of [serviceKey, weakPassword, mismatchedPassword, password]) {
       expect(logs.join('\n')).not.toContain(secret);
