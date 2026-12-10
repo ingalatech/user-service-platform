@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { runLocalAdminSetup } from '../../scripts/admin-setup-local.js';
+import { runLocalAdminSetup, settleWranglerExit } from '../../scripts/admin-setup-local.js';
 
 const temporaryDirectories: string[] = [];
 const repositoryRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -32,6 +32,15 @@ const validEnv = {
 };
 
 describe('local Admin setup orchestration', () => {
+  it('accepts Wrangler foreground exit only when it exits with code zero', () => {
+    expect(() => {
+      settleWranglerExit(0, null);
+    }).not.toThrow();
+    expect(() => {
+      settleWranglerExit(null, 'SIGTERM');
+    }).toThrow('Wrangler dev was terminated by signal SIGTERM.');
+  });
+
   it('prepares an isolated state and only starts dev after successful invitation', async () => {
     const root = await setupRoot();
     const events: string[] = [];
@@ -139,5 +148,39 @@ describe('local Admin setup orchestration', () => {
 
     expect(runCommand).toHaveBeenCalledTimes(3);
     expect(startDev).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not resume an ambiguous invitation or start Wrangler', async () => {
+    const root = await setupRoot();
+    const runCommand = vi.fn((step: string) =>
+      step === 'invite'
+        ? Promise.reject(new Error('delivery outcome ambiguous'))
+        : Promise.resolve(0),
+    );
+    const startDev = vi.fn(() => Promise.resolve());
+
+    await expect(
+      runLocalAdminSetup({
+        root,
+        email: 'admin@example.test',
+        env: validEnv,
+        runCommand,
+        startDev,
+      }),
+    ).rejects.toThrow('delivery outcome ambiguous');
+
+    const [stateDirectory] = await readdir(resolve(root, '.local/admin-setup'));
+    if (stateDirectory === undefined) throw new Error('Expected retained setup state.');
+    await expect(
+      runLocalAdminSetup({
+        root,
+        resumeDirectory: resolve(root, '.local/admin-setup', stateDirectory),
+        env: validEnv,
+        runCommand,
+        startDev,
+      }),
+    ).rejects.toThrow('no confirmed invitation');
+    expect(runCommand.mock.calls.map(([step]) => step)).toEqual(['build', 'migrate', 'invite']);
+    expect(startDev).not.toHaveBeenCalled();
   });
 });

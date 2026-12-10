@@ -95,6 +95,14 @@ function runProcess(
   return Promise.resolve(result.status ?? 1);
 }
 
+export function settleWranglerExit(code: number | null, signal: NodeJS.Signals | null): void {
+  if (code === 0) return;
+  if (signal !== null) {
+    throw new Error(`Wrangler dev was terminated by signal ${signal}.`);
+  }
+  throw new Error(`Wrangler dev exited with status ${String(code)}.`);
+}
+
 function startWorker(root: string, args: readonly string[], env: NodeJS.ProcessEnv): Promise<void> {
   return new Promise((resolvePromise, reject) => {
     const child = spawn(
@@ -109,9 +117,13 @@ function startWorker(root: string, args: readonly string[], env: NodeJS.ProcessE
     child.once('error', () => {
       reject(new Error('Wrangler dev could not start.'));
     });
-    child.once('exit', (code) => {
-      if (code === 0 || code === null) resolvePromise();
-      else reject(new Error(`Wrangler dev exited with status ${String(code)}.`));
+    child.once('exit', (code, signal) => {
+      try {
+        settleWranglerExit(code, signal);
+        resolvePromise();
+      } catch (error) {
+        reject(error instanceof Error ? error : new Error('Wrangler dev failed.'));
+      }
     });
   });
 }
