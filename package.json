@@ -17,6 +17,7 @@
     "db:local:migrate": "wrangler d1 migrations apply DB --local",
     "db:local:reset": "tsx scripts/reset-local-d1.ts",
     "admin:invite-first": "tsx scripts/invite-first-admin.ts",
+    "admin:setup-local": "tsx scripts/admin-setup-local.ts",
     "admin:contracts:generate": "npm run openapi:generate && tsx scripts/generate-admin-contracts.ts",
     "admin:contracts:check": "npm run admin:contracts:generate && git diff --exit-code -- admin/src/generated",
     "admin:shadcn-css:check": "node scripts/check-shadcn-css.mjs",
