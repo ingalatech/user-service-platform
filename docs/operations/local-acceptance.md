@@ -143,9 +143,10 @@ order:
 invalid-credentials`.
 12. `login-new` — the new password establishes a session.
 13. `anonymous-bootstrap-retired` — `POST /v1/admin/auth/bootstrap` is absent
-    and returns `404`. The Access-protected first-invitation workflow is
-    separately documented and remains disabled until an Access destination is
-    explicitly approved and configured; local acceptance does not bypass it.
+    and returns `404`. Remote first-Administrator creation is the separate
+    SERVICE_KEY operator CLI documented in the sandbox release runbook; it
+    requires the deployment secret and the canonical destination, and local
+    acceptance does not bypass it.
 
 ## 6. Evidence and promotion eligibility
 

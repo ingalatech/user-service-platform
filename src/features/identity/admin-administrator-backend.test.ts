@@ -9,7 +9,8 @@ import { createIdentityRuntime } from './identity-runtime.js';
 import { InMemoryAuthMailer } from './mailer.js';
 import { digestVerificationToken } from './verification-token.js';
 import { maskInvitationEmail } from './admin-administrator-invitations.js';
-import { generateKeyPair, SignJWT } from 'jose';
+import { createInitialAdministratorInvitation } from './admin-initial-invitation.js';
+import type { AdministratorMessageSchedulingResult } from './admin-administrator-email.js';
 
 const workerEnv = env;
 const testMigrations = env.TEST_MIGRATIONS as D1Migration[];
@@ -22,24 +23,15 @@ function testEnv(): Env {
     AUTH_REGISTRATION_ENABLED: 'true',
     AUTH_EMAIL_PASSWORD_ENABLED: 'true',
     AUTH_REQUIRE_EMAIL_VERIFICATION: 'true',
-    ADMIN_INVITATION_ACCESS_ISSUER: accessIssuer,
-    ADMIN_INVITATION_ACCESS_AUDIENCE: accessAudience,
-    ADMIN_INVITATION_ACCESS_DESTINATION: accessDestination,
+    SERVICE_KEY: serviceKey,
+    FIRST_ADMINISTRATOR_DESTINATION: serviceDestination,
   };
 }
 
 const mailer = new InMemoryAuthMailer();
 const app = createApp({ authMailer: mailer });
-type AccessFixtureKey = Awaited<ReturnType<typeof generateKeyPair>>['publicKey'];
-let accessPrivateKey: Awaited<ReturnType<typeof generateKeyPair>>['privateKey'];
-let accessPublicKey: AccessFixtureKey;
-const accessIssuer = 'https://fixture.cloudflareaccess.com';
-const accessAudience = 'fixture-initial-admin-app';
-const accessDestination = 'https://sandbox.example.test/v1/operations/administrator-invitation';
-const initialApp = createApp({
-  authMailer: mailer,
-  administratorAccessKeyResolver: () => Promise.resolve(accessPublicKey),
-});
+const serviceKey = 'synthetic-service-key-for-tests-only-0001';
+const serviceDestination = 'https://sandbox.example.test/v1/operations/first-administrator';
 const executionContext = {
   waitUntil: () => {
     if (rejectNextSchedulingClaim) {
@@ -64,25 +56,39 @@ async function post(path: string, body: unknown): Promise<Response> {
   );
 }
 
-async function requestInitialInvitation(email: string, target = initialApp): Promise<Response> {
-  const token = await new SignJWT({})
-    .setProtectedHeader({ alg: 'RS256', kid: 'fixture-key' })
-    .setIssuer(accessIssuer)
-    .setAudience(accessAudience)
-    .setSubject('isolated-operator')
-    .setIssuedAt()
-    .setExpirationTime('5m')
-    .sign(accessPrivateKey);
-  return target.request(
-    accessDestination,
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'cf-access-jwt-assertion': token },
-      body: JSON.stringify({ email }),
-    },
-    testEnv(),
+// The retired Access HTTP emission route is gone; the preserved local
+// setup path issues the same initial invitation through the operation
+// directly (as scripts/local-first-admin.ts does). This helper maps its
+// outcomes onto the former HTTP statuses so lifecycle assertions stay
+// readable.
+async function requestInitialInvitation(
+  email: string,
+  schedule?: (payload: string) => Promise<AdministratorMessageSchedulingResult>,
+): Promise<{ status: number; json: () => Promise<{ code: string }> }> {
+  const runtime = createIdentityRuntime({
+    env: testEnv(),
+    requestUrl: 'http://localhost/v1/operations/administrator-invitation',
     executionContext,
-  );
+    authMailer: mailer,
+  });
+  const result = await createInitialAdministratorInvitation({
+    db: workerEnv.DB,
+    runtime,
+    email,
+    accessSubject: 'isolated-operator',
+    requestId: crypto.randomUUID(),
+    ...(schedule === undefined ? {} : { schedule }),
+  });
+  const mapped = {
+    created: { status: 201, code: 'requested' },
+    'already-initialized': { status: 409, code: 'admin-already-bootstrapped' },
+    'in-progress': { status: 409, code: 'admin-bootstrap-in-progress' },
+    'delivery-failed': { status: 503, code: 'service-unavailable' },
+    'conflicting-legacy-state': { status: 409, code: 'admin-bootstrap-state-conflict' },
+    'internal-error': { status: 500, code: 'internal-error' },
+  } as const;
+  const outcome = mapped[result.kind];
+  return { status: outcome.status, json: () => Promise.resolve({ code: outcome.code }) };
 }
 
 async function putWithCookie(
@@ -149,19 +155,26 @@ function verificationToken(): string {
 }
 
 async function bootstrapAdministrator(): Promise<{ cookie: string; id: string }> {
-  const bootstrap = await requestInitialInvitation('morgan@example.com');
+  const bootstrap = await app.request(
+    serviceDestination,
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${serviceKey}`,
+      },
+      body: JSON.stringify({
+        email: 'morgan@example.com',
+        name: 'Morgan Admin',
+        password: 'Correct-horse-41',
+        passwordConfirmation: 'Correct-horse-41',
+        emailAttestation: true,
+      }),
+    },
+    testEnv(),
+    executionContext,
+  );
   expect(bootstrap.status).toBe(201);
-  const token = new URL(mailer.sent.at(-1)?.url ?? '').searchParams.get('token');
-  if (token === null) throw new Error('Expected an Administrator invitation.');
-  const accepted = await post('/v1/admin/auth/invitations/accept', {
-    token,
-    name: 'Morgan Admin',
-    password: 'Correct-horse-41',
-    passwordConfirmation: 'Correct-horse-41',
-  });
-  expect(accepted.status).toBe(201);
-  const result = (await accepted.json()) as { accepted: boolean };
-  expect(result.accepted).toBe(true);
   const administrator = await workerEnv.DB.prepare('SELECT id FROM admin_user WHERE email=?')
     .bind('morgan@example.com')
     .first<{ id: string }>();
@@ -261,19 +274,7 @@ async function emptyBodyHash(): Promise<string> {
 }
 
 describe('Administrator invitation HTTP lifecycle', () => {
-  it('requires Access at the exact isolated destination and creates one invitation under concurrency', async () => {
-    const denied = await initialApp.request(
-      accessDestination,
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ email: 'first-admin@example.com' }),
-      },
-      testEnv(),
-      executionContext,
-    );
-    expect(denied.status).toBe(403);
-
+  it('creates one local initial invitation under concurrency', async () => {
     const responses = await Promise.all([
       requestInitialInvitation('first-admin@example.com'),
       requestInitialInvitation('first-admin@example.com'),
@@ -292,24 +293,16 @@ describe('Administrator invitation HTTP lifecycle', () => {
   it('retries the exact initial invitation payload after delivery scheduling fails', async () => {
     const payloads: string[] = [];
     let reject = true;
-    const retryableApp = createApp({
-      authMailer: mailer,
-      administratorAccessKeyResolver: () => Promise.resolve(accessPublicKey),
-      administratorMessageScheduler: (payload) => {
-        payloads.push(payload);
-        if (reject) {
-          reject = false;
-          return Promise.resolve('rejected');
-        }
-        return Promise.resolve('accepted');
-      },
-    });
-    expect((await requestInitialInvitation('retry-admin@example.com', retryableApp)).status).toBe(
-      503,
-    );
-    expect((await requestInitialInvitation('retry-admin@example.com', retryableApp)).status).toBe(
-      201,
-    );
+    const schedule = (payload: string): Promise<AdministratorMessageSchedulingResult> => {
+      payloads.push(payload);
+      if (reject) {
+        reject = false;
+        return Promise.resolve('rejected');
+      }
+      return Promise.resolve('accepted');
+    };
+    expect((await requestInitialInvitation('retry-admin@example.com', schedule)).status).toBe(503);
+    expect((await requestInitialInvitation('retry-admin@example.com', schedule)).status).toBe(201);
     expect(payloads).toHaveLength(2);
     expect(payloads[0]).toBe(payloads[1]);
     expect(
@@ -545,7 +538,7 @@ describe('Administrator invitation HTTP lifecycle', () => {
       password: 'Correct-horse-41',
     });
     expect(login.status).toBe(200);
-    const audit = await initialApp.request(
+    const audit = await app.request(
       '/v1/admin/audit-events?action=administrator-invitation-created',
       { headers: { cookie: sessionCookieFrom(login) } },
       testEnv(),
@@ -1395,9 +1388,6 @@ describe('Administrator invitation HTTP lifecycle', () => {
 });
 
 beforeAll(async () => {
-  const accessKeys = await generateKeyPair('RS256');
-  accessPrivateKey = accessKeys.privateKey;
-  accessPublicKey = accessKeys.publicKey;
   await applyD1Migrations(workerEnv.DB, testMigrations);
 });
 

@@ -71,7 +71,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/operations/administrator-invitation": {
+    "/v1/operations/first-administrator": {
         parameters: {
             query?: never;
             header?: never;
@@ -81,10 +81,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Request the one-time initial Administrator invitation
-         * @description Requires a valid Cloudflare Access JWT for the exact environment-specific application and destination. The Worker creates an ordinary Administrator invitation only while the initial invitation remains open and no Administrator exists.
+         * Create the first Administrator with the service key
+         * @description Requires Authorization: Bearer SERVICE_KEY at the exact canonical destination of this deployment. The operator is the account holder, attests mailbox control in the request, and chooses the definitive password. Succeeds only once, while no Administrator exists.
          */
-        post: operations["requestInitialAdministratorInvitation"];
+        post: operations["createFirstAdministrator"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1391,6 +1391,29 @@ export interface components {
              */
             email: string;
         };
+        FirstAdministratorCreated: {
+            id: string;
+            /**
+             * Format: email
+             * @example ada@example.com
+             */
+            email: string;
+            /** @enum {boolean} */
+            emailVerified: true;
+        };
+        FirstAdministratorCreate: {
+            /**
+             * Format: email
+             * @example ada@example.com
+             */
+            email: string;
+            name: string;
+            /** @example Correct-horse-41 */
+            password: string;
+            passwordConfirmation: string;
+            /** @enum {boolean} */
+            emailAttestation: true;
+        };
         AdminAdministratorInvitationMessage: {
             id: string;
             /** @enum {string} */
@@ -1869,6 +1892,8 @@ export interface components {
             state?: "committed" | "scheduling-failed" | "pending_review" | "approved" | "rejected" | "cancelled";
             supersedesId?: string;
             workflowId?: string;
+            /** @enum {string} */
+            emailAttestation?: "operator-service-key";
         } | null;
         AdminReaderDetail: components["schemas"]["AdminUser"] & {
             /** @example 1 */
@@ -2502,7 +2527,7 @@ export interface operations {
             };
         };
     };
-    requestInitialAdministratorInvitation: {
+    createFirstAdministrator: {
         parameters: {
             query?: never;
             header?: never;
@@ -2511,23 +2536,20 @@ export interface operations {
         };
         requestBody?: {
             content: {
-                "application/json": components["schemas"]["AdminAdministratorInvitationCreate"];
+                "application/json": components["schemas"]["FirstAdministratorCreate"];
             };
         };
         responses: {
-            /** @description The initial invitation was created or delivery was recovered. */
+            /** @description The first Administrator was created and the bootstrap closed. */
             201: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        /** @enum {boolean} */
-                        requested: true;
-                    };
+                    "application/json": components["schemas"]["FirstAdministratorCreated"];
                 };
             };
-            /** @description Access authorization, legacy state or invitation failure. */
+            /** @description Service key, destination, password policy or initial-state failure. */
             default: {
                 headers: {
                     [name: string]: unknown;

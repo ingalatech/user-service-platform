@@ -86,7 +86,7 @@ import { createReaderStateOperations } from './reader-state-operations.js';
 import type { AuthMailer } from './mailer.js';
 import type { AdminAdministratorMessageRequest, AdminReaderMessageRequest } from './contract.js';
 import { AdminReaderDeletionRequestStatusSchema } from './contract.js';
-import { readEffectiveEnvironment } from '../../config/index.js';
+import { readEffectiveEnvironment, resolveEffectiveConfig } from '../../config/index.js';
 import { createIdentityRuntime } from './identity-runtime.js';
 import type { IdentityRuntime } from './identity-runtime.js';
 import { resolveAuthSecret } from './secret.js';
@@ -106,9 +106,8 @@ import {
   googleLinkBrowserBindingCookie,
 } from './google-link.js';
 import type { JWTVerifyGetKey } from 'jose';
-import type { AccessKeyResolver } from './cloudflare-access.js';
-import { authorizeInitialAdministratorInvitation } from './cloudflare-access.js';
-import { createInitialAdministratorInvitation } from './admin-initial-invitation.js';
+import { authorizeFirstAdministratorWithServiceKey } from './service-key.js';
+import { createFirstAdministratorWithServiceKey } from './admin-first-administrator.js';
 import {
   readAdminPasswordPolicyHistory,
   readAdminPasswordPolicyResetPreview,
@@ -122,7 +121,7 @@ import {
   adminAdministratorAccessRoute,
   adminAdministratorInvitationsRoute,
   adminAdministratorInvitationCreateRoute,
-  requestInitialAdministratorInvitationRoute,
+  createFirstAdministratorRoute,
   adminAdministratorInvitationResendRoute,
   adminAdministratorInvitationCancelRoute,
   publicAdministratorInvitationInspectRoute,
@@ -193,8 +192,6 @@ export interface IdentityRouterOptions {
   readonly authMailer?: AuthMailer;
   // Deterministic Google signing-key resolver for isolated behavior tests.
   readonly googleCredentialKeyResolver?: JWTVerifyGetKey;
-  // Deterministic JWKS resolver for isolated Cloudflare Access tests.
-  readonly administratorAccessKeyResolver?: AccessKeyResolver;
   // Narrow scheduling-boundary seam for deterministic message-workflow tests.
   readonly administratorMessageScheduler?: (
     payload: string,
@@ -776,52 +773,57 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
     return c.json(result.value, 201);
   });
 
-  router.openapi(requestInitialAdministratorInvitationRoute, async (c) => {
+  router.openapi(createFirstAdministratorRoute, async (c) => {
     c.header('Cache-Control', 'no-store');
-    const environment = c.env.ENVIRONMENT ?? 'local';
-    const accessConfig = {
-      environment,
-      issuer: c.env.ADMIN_INVITATION_ACCESS_ISSUER ?? '',
-      audience: c.env.ADMIN_INVITATION_ACCESS_AUDIENCE ?? '',
-      destination: c.env.ADMIN_INVITATION_ACCESS_DESTINATION ?? '',
-    };
-    if (!accessConfig.issuer || !accessConfig.audience || !accessConfig.destination) {
-      return problem(c, 503, 'service-unavailable', 'Initial invitation operation is disabled');
-    }
-    const principal = await authorizeInitialAdministratorInvitation({
-      request: c.req.raw,
-      config: accessConfig,
-      ...(options.administratorAccessKeyResolver === undefined
-        ? {}
-        : { keyResolver: options.administratorAccessKeyResolver }),
+    const effective = resolveEffectiveConfig({
+      environment: c.env.ENVIRONMENT,
+      runtime: { ...c.env },
     });
-    if (principal === null)
-      return problem(c, 403, 'forbidden', 'Cloudflare Access authorization required');
+    const authorization = await authorizeFirstAdministratorWithServiceKey({
+      request: c.req.raw,
+      config: {
+        environment: effective.environment,
+        destination: effective.config.FIRST_ADMINISTRATOR_DESTINATION,
+        serviceKey: c.env.SERVICE_KEY ?? '',
+      },
+    });
+    if (authorization === 'disabled') {
+      return problem(
+        c,
+        503,
+        'service-unavailable',
+        'First Administrator creation is disabled',
+        undefined,
+        'no-store',
+      );
+    }
+    if (authorization === 'forbidden') {
+      return problem(
+        c,
+        403,
+        'forbidden',
+        'Forbidden',
+        'A valid service key at the canonical destination is required.',
+        'no-store',
+      );
+    }
     const runtime = requestIdentityRuntime(c, override);
-    const result = await createInitialAdministratorInvitation({
+    const result = await createFirstAdministratorWithServiceKey({
       db: c.env.DB,
       runtime,
-      email: c.req.valid('json').email,
-      accessSubject: principal.subject,
+      body: c.req.valid('json'),
       requestId: c.get('requestId'),
-      ...(options.administratorMessageScheduler === undefined
-        ? {}
-        : { schedule: options.administratorMessageScheduler }),
     });
-    if (result.kind === 'created') return c.json({ requested: true as const }, 201);
+    if (result.kind === 'created') return c.json(result.value, 201);
     if (result.kind === 'already-initialized') {
-      return problem(c, 409, 'admin-already-bootstrapped', 'Initial Administrator setup is closed');
-    }
-    if (result.kind === 'in-progress') {
       return problem(
         c,
         409,
-        'admin-bootstrap-in-progress',
-        'Initial invitation request in progress',
+        'admin-already-bootstrapped',
+        'Initial Administrator setup is closed',
+        undefined,
+        'no-store',
       );
-    }
-    if (result.kind === 'delivery-failed') {
-      return problem(c, 503, 'service-unavailable', 'Invitation delivery could not be scheduled');
     }
     if (result.kind === 'conflicting-legacy-state') {
       return problem(
@@ -829,9 +831,38 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
         409,
         'admin-bootstrap-state-conflict',
         'Initial Administrator state requires review',
+        undefined,
+        'no-store',
       );
     }
-    return problem(c, 500, 'internal-error', 'Internal Server Error');
+    if (result.kind === 'password-policy-violation') {
+      return c.json(
+        createPasswordPolicyProblemDetails(result.failure, new URL(c.req.url).pathname),
+        400,
+        { 'Content-Type': PROBLEM_JSON, 'Cache-Control': 'no-store' },
+      );
+    }
+    if (result.kind === 'password-confirmation-mismatch') {
+      return problem(
+        c,
+        400,
+        'bad-request',
+        'Password confirmation does not match',
+        undefined,
+        'no-store',
+      );
+    }
+    if (result.kind === 'email-password-disabled') {
+      return problem(
+        c,
+        403,
+        'email-password-disabled',
+        'Email/password authentication is disabled',
+        undefined,
+        'no-store',
+      );
+    }
+    return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, 'no-store');
   });
   router.openapi(adminAdministratorInvitationResendRoute, async (c) => {
     c.header('Cache-Control', 'private, no-store');

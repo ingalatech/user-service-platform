@@ -539,6 +539,7 @@ export const AdminAuditMetadataSchema = z
       .max(128)
       .regex(/^[A-Za-z0-9_-]+$/)
       .optional(),
+    emailAttestation: z.literal('operator-service-key').optional(),
   })
   .strict()
   .openapi('AdminAuditMetadata');
@@ -753,6 +754,31 @@ export const PublicAdministratorInvitationAcceptSchema = z
   .object({ accepted: z.literal(true) })
   .strict()
   .openapi('PublicAdministratorInvitationAccept');
+// One-time direct creation of the first Administrator by the operator CLI
+// (ticket #365). The shared SERVICE_KEY travels only in the Authorization
+// header as a Worker secret; it is never part of this body contract. The
+// explicit emailAttestation records that the operator — who is the account
+// holder — attests mailbox control instead of completing mailbox
+// verification. That attestation applies only to this bootstrap account and
+// never relaxes verification for any other account.
+export const FirstAdministratorCreateSchema = z
+  .object({
+    email: emailField,
+    name: z.string().trim().min(1).max(200),
+    password: passwordField,
+    passwordConfirmation: z.string().min(1).max(128),
+    emailAttestation: z.literal(true),
+  })
+  .strict()
+  .openapi('FirstAdministratorCreate');
+export const FirstAdministratorCreatedSchema = z
+  .object({
+    id: z.string().min(1).max(128),
+    email: emailField,
+    emailVerified: z.literal(true),
+  })
+  .strict()
+  .openapi('FirstAdministratorCreated');
 export type AdminAdministratorInvitation = z.infer<typeof AdminAdministratorInvitationSchema>;
 export type AdminAdministratorInvitationList = z.infer<
   typeof AdminAdministratorInvitationListSchema
@@ -772,6 +798,8 @@ export type PublicAdministratorInvitationInspect = z.infer<
 export type PublicAdministratorInvitationAcceptRequest = z.infer<
   typeof PublicAdministratorInvitationAcceptRequestSchema
 >;
+export type FirstAdministratorCreate = z.infer<typeof FirstAdministratorCreateSchema>;
+export type FirstAdministratorCreated = z.infer<typeof FirstAdministratorCreatedSchema>;
 
 export const AdminReaderAccessRequestSchema = z
   .object({ state: z.enum(['active', 'disabled']) })

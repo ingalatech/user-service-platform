@@ -58,6 +58,7 @@ const ADMIN_AUDIT_EVENT_ALLOWLIST = [
   { version: 1, type: 'administrator-invitation-cancelled' },
   { version: 1, type: 'administrator-invitation-expired' },
   { version: 1, type: 'administrator-invitation-accepted' },
+  { version: 1, type: 'administrator-first-created' },
   { version: 1, type: 'reader-erasure-completed' },
 ] as const;
 
@@ -91,6 +92,7 @@ const METADATA_FIELDS_BY_TYPE: Readonly<Record<string, readonly string[]>> = {
   'password-recovery-requested': ['workflowId'],
   'administrator-invitation-attempt': [],
   'administrator-invitation-command-attempt': ['operation', 'retryAfterSeconds', 'revision'],
+  'administrator-first-created': ['emailAttestation'],
 };
 
 interface AuditCursor {
@@ -236,6 +238,9 @@ function safeMetadata(type: string, serialized: string | null): AdminAuditEvent[
       /^[a-z][a-z0-9-]*$/.test(value)
     ) {
       safe.operation = value;
+    }
+    if (field === 'emailAttestation' && value === 'operator-service-key') {
+      safe.emailAttestation = value;
     }
     if (
       field === 'state' &&

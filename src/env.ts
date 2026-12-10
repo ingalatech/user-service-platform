@@ -104,12 +104,18 @@ export interface Env {
   AUTH_CONSUMER_ORIGINS?: string;
   // Administrator invitation lifetime, in seconds; defaults to 86400.
   ADMIN_INVITATION_TTL_SECONDS?: string;
-  // Cloudflare Access application configuration for the one-time initial
-  // Administrator invitation operation. All three values are required;
-  // empty/absent values disable the operation.
-  ADMIN_INVITATION_ACCESS_ISSUER?: string;
-  ADMIN_INVITATION_ACCESS_AUDIENCE?: string;
-  ADMIN_INVITATION_ACCESS_DESTINATION?: string;
+  // Reusable service credential for administrative service operations
+  // (ticket #365). In this delivery it authorizes only the one-time direct
+  // creation of the first Administrator. It is configured exclusively as a
+  // per-environment Worker secret, never in versioned profiles, arguments,
+  // files or logs, and is never BETTER_AUTH_SECRET. Absent/empty values fail
+  // that operation closed.
+  SERVICE_KEY?: string;
+  // Canonical non-secret destination of the service-key first-Administrator
+  // operation for this deployment. Requests to any other URL (including
+  // preview hosts) are rejected; an absent/invalid value disables the
+  // operation.
+  FIRST_ADMINISTRATOR_DESTINATION?: string;
   // Provider-neutral SMTP transactional-mail configuration (ticket #58).
   // Host, port and TLS mode are deployment configuration; the authentication
   // credentials are secrets supplied via the ignored local `.env` or

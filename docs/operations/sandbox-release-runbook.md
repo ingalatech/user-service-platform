@@ -59,26 +59,66 @@ return a service-unavailable Problem Details response.
    they remain outside `deploy` and `promote`, and are never committed or
    placed in a release environment file.
 
-## First Administrator invitation and rollback
+## First Administrator creation and rollback
 
-The anonymous `POST /v1/admin/auth/bootstrap` route and its alias are retired.
-The `admin:invite-first` command requires an explicitly selected environment
-and an approved Cloudflare Access issuer, audience, and exact destination.
-These Access values intentionally remain empty in the sandbox and production
-profiles in this delivery, so the command fails closed; remote invitation
-acceptance is pending separate Access approval and configuration. Do not set a
-remote destination or run this operation as part of deployment smoke.
+The anonymous `POST /v1/admin/auth/bootstrap` route and its alias are retired,
+and the former Cloudflare Access-authorized remote invitation emission is
+retired with it. Remote creation of the first Administrator is an explicit
+operator action taken after deployment, never part of `deploy`, `promote`, or
+smoke:
 
-When a future approved profile is configured, the invitation recipient chooses
-their password through the ordinary one-time Administrator invitation flow.
-Requesting the initial invitation durably closes the legacy
-`admin_bootstrap_guard`; acceptance records the winning Administrator there as
-well as in the initial-invitation singleton. A Worker rollback does not roll
-back D1: never re-enable or call the anonymous bootstrap endpoint. Preserve the
-singleton and legacy guard, roll forward to a compatible Worker if needed, and
-resume the existing invitation through its Access-authorized delivery retry or
-ordinary acceptance path. Do not delete either marker or the legacy tables
-during rollback.
+1. Configure `SERVICE_KEY` as an encrypted runtime secret of the selected
+   target Worker in the Cloudflare Dashboard, independently per environment.
+   It is never recorded in `config/environments/`, the repository, command
+   arguments or files, and must never reuse `BETTER_AUTH_SECRET`. Release
+   tooling never lists, validates, uploads or prints it. Without the secret
+   (or without the profile's canonical `FIRST_ADMINISTRATOR_DESTINATION`),
+   the Worker fails closed.
+2. Run the operator CLI for the account holder's own address:
+
+   ```text
+   nvm use
+   npm run admin:create-first -- --env sandbox --email <operator-email>
+   ```
+
+   The CLI derives the exact destination from the versioned profile, uses
+   HTTPS without following redirects, and admits no preview or arbitrary
+   destination. It asks the operator to confirm the environment and email
+   (production also requires typing the exact destination) before prompting
+   — without echo — for the `SERVICE_KEY` and the definitive new password,
+   entered twice. Nothing secret is accepted as an argument or written to a
+   file or log.
+
+The Worker authorizes the request only at its canonical destination with the
+configured key, then creates the account directly in the Administrator realm
+under the fixed Administrator password policy and ordinary credential
+storage. No Cloudflare Access, invitation, recovery flow, SMTP delivery, or
+migration-seeded password participates. The operator's confirmation is an
+administrative email attestation by the account holder, not proof of mailbox
+control: no verification token is minted, and verification/login rules for
+every other account are unchanged. The audit event
+`administrator-first-created` records the `operator-service-key` attestation
+under an opaque service actor, never a person and never key material.
+
+Creation is one-time. Account, credential, audit and closure of the initial
+bootstrap commit atomically in D1, sharing the durable singleton fence with
+the invitation flow. The operation rejects when any Administrator already
+exists (even disabled), when the bootstrap already completed, or when legacy
+bootstrap signals contradict the state. Retries, `SERVICE_KEY` rotation,
+Worker rollback, and later deletion of the account never reopen it; do not
+delete the singleton, the legacy guard, or the legacy tables during rollback,
+and never re-enable the anonymous or Access emission routes.
+
+If the retired Access flow previously issued a still-pending initial
+invitation in the target D1, do not accept it after the transition: a
+successful CLI creation atomically cancels that invitation (clearing its
+sealed payload) so it can no longer compete or be accepted. If that
+invitation was already accepted, the Administrator already exists and the
+CLI correctly rejects with `admin-already-bootstrapped`. A Worker rollback
+does not roll back D1; roll forward to a compatible Worker if needed. The
+local setup path (`admin:setup-local` / `admin:invite-first --env local`
+against an isolated local D1) and ordinary panel invitations are unaffected
+and remain the way further Administrators are invited.
 
 For a single interactive acceptance, use:
 

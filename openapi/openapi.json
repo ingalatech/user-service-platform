@@ -409,6 +409,75 @@
         ],
         "additionalProperties": false
       },
+      "FirstAdministratorCreated": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 254,
+            "format": "email",
+            "example": "ada@example.com"
+          },
+          "emailVerified": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "emailVerified"
+        ],
+        "additionalProperties": false
+      },
+      "FirstAdministratorCreate": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 254,
+            "format": "email",
+            "example": "ada@example.com"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "password": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "example": "Correct-horse-41"
+          },
+          "passwordConfirmation": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "emailAttestation": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          }
+        },
+        "required": [
+          "email",
+          "name",
+          "password",
+          "passwordConfirmation",
+          "emailAttestation"
+        ],
+        "additionalProperties": false
+      },
       "AdminAdministratorInvitationMessage": {
         "type": "object",
         "properties": {
@@ -2095,6 +2164,12 @@
             "minLength": 1,
             "maxLength": 128,
             "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "emailAttestation": {
+            "type": "string",
+            "enum": [
+              "operator-service-key"
+            ]
           }
         },
         "additionalProperties": false
@@ -3783,11 +3858,11 @@
         }
       }
     },
-    "/v1/operations/administrator-invitation": {
+    "/v1/operations/first-administrator": {
       "post": {
-        "operationId": "requestInitialAdministratorInvitation",
-        "summary": "Request the one-time initial Administrator invitation",
-        "description": "Requires a valid Cloudflare Access JWT for the exact environment-specific application and destination. The Worker creates an ordinary Administrator invitation only while the initial invitation remains open and no Administrator exists.",
+        "operationId": "createFirstAdministrator",
+        "summary": "Create the first Administrator with the service key",
+        "description": "Requires Authorization: Bearer SERVICE_KEY at the exact canonical destination of this deployment. The operator is the account holder, attests mailbox control in the request, and chooses the definitive password. Succeeds only once, while no Administrator exists.",
         "tags": [
           "identity"
         ],
@@ -3795,36 +3870,24 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AdminAdministratorInvitationCreate"
+                "$ref": "#/components/schemas/FirstAdministratorCreate"
               }
             }
           }
         },
         "responses": {
           "201": {
-            "description": "The initial invitation was created or delivery was recovered.",
+            "description": "The first Administrator was created and the bootstrap closed.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "requested": {
-                      "type": "boolean",
-                      "enum": [
-                        true
-                      ]
-                    }
-                  },
-                  "required": [
-                    "requested"
-                  ],
-                  "additionalProperties": false
+                  "$ref": "#/components/schemas/FirstAdministratorCreated"
                 }
               }
             }
           },
           "default": {
-            "description": "Access authorization, legacy state or invitation failure.",
+            "description": "Service key, destination, password policy or initial-state failure.",
             "content": {
               "application/problem+json": {
                 "schema": {
