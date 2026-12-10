@@ -11,7 +11,7 @@ import {
   useGetIdentity,
   useLogout,
 } from 'ra-core';
-import { Link, Navigate, Route, useNavigate } from 'react-router';
+import { Link, Navigate, Route, useLocation, useNavigate } from 'react-router';
 import { Admin } from './kit/components/admin/admin.js';
 import { Button } from './kit/components/ui/button.js';
 import { authProvider } from './auth-provider.js';
@@ -215,6 +215,9 @@ function ProtectedLayout({ children }: CoreLayoutProps) {
 }
 
 export function App() {
+  const { pathname } = useLocation();
+  if (pathname === '/aceptar-invitacion') return <AcceptAdministratorInvitation />;
+
   return (
     <Admin
       title="Administración"
@@ -240,7 +243,6 @@ export function App() {
       />
       <Resource name="audit" list={AuditList} options={{ label: 'Auditoría administrativa' }} />
       <CustomRoutes noLayout>
-        <Route path="/aceptar-invitacion" element={<AcceptAdministratorInvitation />} />
         <Route
           path="/settings/password-policy"
           element={

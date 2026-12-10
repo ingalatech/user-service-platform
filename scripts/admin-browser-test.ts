@@ -642,6 +642,11 @@ async function administratorInvitationAcceptance(
   );
   const publicPage = await publicContext.newPage();
   publicPage.setDefaultTimeout(15_000);
+  const publicAdminMeRequests: string[] = [];
+  publicPage.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === '/v1/admin/me') publicAdminMeRequests.push(request.method());
+  });
   await publicPage.addInitScript(`(() => {
     const observations = [];
     Object.defineProperty(window, '__invitationPrivacyObservations', { value: observations });
@@ -672,6 +677,16 @@ async function administratorInvitationAcceptance(
     `${base}/admin/aceptar-invitacion?token=${encodeURIComponent(invitationToken)}`,
   );
   await publicPage.getByText('n•••@example.test').waitFor();
+  await publicPage.getByLabel('Nombre visible').waitFor();
+  await pause(8_000);
+  assert(
+    publicPage.url().includes('/admin/aceptar-invitacion'),
+    'public invitation stays on route',
+  );
+  assert(
+    publicAdminMeRequests.length === 0,
+    'public invitation does not query Administrator session',
+  );
   assert(!publicPage.url().includes(invitationToken), 'token is scrubbed from the visible URL');
   const privacyObservations = await publicPage.evaluate<
     { kind: string; value: string; text: string }[]
