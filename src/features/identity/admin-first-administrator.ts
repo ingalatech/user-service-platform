@@ -103,8 +103,9 @@ export async function createFirstAdministratorWithServiceKey(input: {
 
     const nowMs = Date.now();
     const nowSeconds = Math.floor(nowMs / 1_000);
-    const email = input.body.email.trim().normalize('NFC');
-    const normalizedEmail = email.toLowerCase();
+    // Better Auth resolves sign-in with a lowercased exact lookup, so the
+    // canonical lowercase address is what must be persisted and returned.
+    const email = input.body.email.trim().normalize('NFC').toLowerCase();
     const userId = crypto.randomUUID();
     const accountId = crypto.randomUUID();
     const eventId = crypto.randomUUID();
@@ -123,7 +124,7 @@ export async function createFirstAdministratorWithServiceKey(input: {
              AND NOT EXISTS (SELECT 1 FROM admin_bootstrap_attempt)
              AND NOT EXISTS (SELECT 1 FROM admin_bootstrap_guard WHERE id = 1 AND owner_nonce <> 'initial-invitation-closed')`,
         )
-        .bind(userId, input.body.name.trim(), email, nowSeconds, nowSeconds, normalizedEmail),
+        .bind(userId, input.body.name.trim(), email, nowSeconds, nowSeconds, email),
       input.db
         .prepare(
           `INSERT INTO admin_account (id, account_id, provider_id, user_id, password, created_at, updated_at)

@@ -212,6 +212,30 @@ describe('service-key first Administrator creation', () => {
     });
   });
 
+  it('canonicalizes a mixed-case email so the created Administrator can actually sign in', async () => {
+    const created = await createFirstAdministrator({
+      ...validBody,
+      email: 'First-Admin@Example.COM',
+    });
+    expect(created.status).toBe(201);
+    const createdBody = (await created.json()) as { id: string; email: string };
+    expect(createdBody.email).toBe('first-admin@example.com');
+
+    const stored = await workerEnv.DB.prepare(`SELECT email FROM admin_user WHERE id = ?`)
+      .bind(createdBody.id)
+      .first<{ email: string }>();
+    expect(stored?.email).toBe('first-admin@example.com');
+
+    // Better Auth resolves sign-in with a lowercased exact lookup, so the
+    // one-time slot must hold the canonical lowercase address.
+    expect((await loginAdministrator('first-admin@example.com', 'Correct-horse-41')).status).toBe(
+      200,
+    );
+    expect((await loginAdministrator('First-Admin@Example.COM', 'Correct-horse-41')).status).toBe(
+      200,
+    );
+  });
+
   it('rejects missing, wrong, and other-environment keys without creating an account', async () => {
     const missing = await createFirstAdministrator(validBody, { authorization: null });
     expect(missing.status).toBe(403);
