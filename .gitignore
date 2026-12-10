@@ -2,6 +2,7 @@ node_modules/
 dist/
 coverage/
 .wrangler/
+.local/
 .dev.vars
 .dev.vars.*
 .env

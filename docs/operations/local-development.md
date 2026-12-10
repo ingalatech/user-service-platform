@@ -254,6 +254,43 @@ the existing SMTP protocol/template with Node's TCP/TLS connector. It adds no
 HTTP emission route and does not weaken Cloudflare Access remotely. Certificate
 chain and hostname checks remain enabled; there is no TLS-disable option.
 
+### Single-command local setup (#373)
+
+From the repository root, use the ignored local `.env` for local SMTP and
+authentication settings. Keep shell tracing off; the command does not print or
+edit `.env` and never stores its values in the setup state. Load it into the
+operator process so the invitation command can use the existing SMTP transport:
+
+```bash
+nvm use
+set +x
+set -a
+source .env
+set +a
+npm run admin:setup-local -- --email <explicit-recipient>
+```
+
+The command checks its required SMTP settings and recipient allowlist before
+building Admin or creating state. It builds Admin, creates a fresh isolated D1
+under `.local/admin-setup/<id>/d1`, applies local migrations, and invokes the
+existing `admin:invite-first -- --env local` command. It then starts Wrangler
+dev in the foreground at `http://127.0.0.1:8787` with that exact config and D1.
+The invitation URL and Worker therefore share one origin. Keep the printed
+`status.json` path and directory: the file records only whether invitation
+delivery was confirmed and the port, not the recipient, secrets, or token.
+
+If the process stops after delivery but before or during Wrangler startup, resume
+without repeating the invitation:
+
+```bash
+npm run admin:setup-local -- --resume <printed-state-directory>
+```
+
+An ambiguous/failed invitation is deliberately not resumable: inspect delivery
+before taking any manual action. Do not remove the state until Admin acceptance
+and sign-in are complete. This command uses local D1 only; it has no reset,
+remote selector, Cloudflare operation, or real-mail behavior in automated tests.
+
 ### Manual local SMTP acceptance
 
 This is an operator-run flow, not a CI step. Configure a **private file outside
