@@ -1273,15 +1273,26 @@ describe('Administrator invitation HTTP lifecycle', () => {
     expect(inspect.status).toBe(200);
     expect(inspect.headers.get('cache-control')).toContain('no-store');
     const safe = await inspect.json();
-    expect(safe).toMatchObject({ email: 'i***@e***.com', state: 'pending' });
+    expect(safe).toMatchObject({
+      email: 'i***@e***.com',
+      state: 'pending',
+      passwordPolicy: {
+        minLength: 15,
+        maxLength: 128,
+        minUppercase: 1,
+        minLowercase: 0,
+        minDigits: 1,
+        minSymbols: 1,
+      },
+    });
     expect(JSON.stringify(safe)).not.toContain(token);
     expect(JSON.stringify(safe)).not.toContain('invitee@example.com');
 
     const policyFailure = await post('/v1/admin/auth/invitations/accept', {
       token,
       name: 'Invited Admin',
-      password: 'weak',
-      passwordConfirmation: 'weak',
+      password: 'Abcdefg123!',
+      passwordConfirmation: 'Abcdefg123!',
     });
     expect(policyFailure.status).toBe(400);
     expect(
@@ -1296,17 +1307,17 @@ describe('Administrator invitation HTTP lifecycle', () => {
           minLength: 22,
           maxLength: 96,
           minUppercase: 2,
-          minLowercase: 2,
+          minLowercase: 8,
           minDigits: 2,
-          minSymbols: 1,
+          minSymbols: 2,
         }),
       )
       .run();
     const accepted = await post('/v1/admin/auth/invitations/accept', {
       token,
       name: 'Invited Admin',
-      password: 'Correct-horse-42',
-      passwordConfirmation: 'Correct-horse-42',
+      password: 'ADMINISTRATOR42!',
+      passwordConfirmation: 'ADMINISTRATOR42!',
     });
     expect(accepted.status).toBe(201);
     await workerEnv.DB.prepare('DELETE FROM password_policy_override').run();
@@ -1316,7 +1327,7 @@ describe('Administrator invitation HTTP lifecycle', () => {
       (
         await post('/v1/admin/auth/login', {
           email: 'invitee@example.com',
-          password: 'Correct-horse-42',
+          password: 'ADMINISTRATOR42!',
         })
       ).status,
     ).toBe(200);
@@ -1325,8 +1336,8 @@ describe('Administrator invitation HTTP lifecycle', () => {
         await post('/v1/admin/auth/invitations/accept', {
           token,
           name: 'Invited Admin',
-          password: 'Correct-horse-42',
-          passwordConfirmation: 'Correct-horse-42',
+          password: 'ADMINISTRATOR42!',
+          passwordConfirmation: 'ADMINISTRATOR42!',
         })
       ).status,
     ).toBe(404);

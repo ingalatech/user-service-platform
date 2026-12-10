@@ -1298,6 +1298,21 @@ export interface components {
             state: "pending" | "accepted" | "cancelled" | "superseded" | "expired";
             /** Format: date-time */
             expiresAt: string;
+            passwordPolicy?: components["schemas"]["PasswordPolicy"];
+        };
+        PasswordPolicy: {
+            /** @example 8 */
+            minLength: number;
+            /** @example 128 */
+            maxLength: number;
+            /** @example 1 */
+            minUppercase: number;
+            /** @example 1 */
+            minLowercase: number;
+            /** @example 1 */
+            minDigits: number;
+            /** @example 0 */
+            minSymbols: number;
         };
         IdentityProblemDetails: {
             /** @example urn:problem:not-found */
@@ -1590,20 +1605,6 @@ export interface components {
             emailPassword: boolean;
             emailVerification: boolean;
             passwordReset: boolean;
-        };
-        PasswordPolicy: {
-            /** @example 8 */
-            minLength: number;
-            /** @example 128 */
-            maxLength: number;
-            /** @example 1 */
-            minUppercase: number;
-            /** @example 1 */
-            minLowercase: number;
-            /** @example 1 */
-            minDigits: number;
-            /** @example 0 */
-            minSymbols: number;
         };
         GoogleLoginNonce: {
             nonce: string;

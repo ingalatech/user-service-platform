@@ -226,6 +226,14 @@ async function administratorInvitationAcceptance(
           email: 'n•••@example.test',
           state,
           expiresAt: invitationFixture.expiresAt,
+          passwordPolicy: {
+            minLength: 15,
+            maxLength: 128,
+            minUppercase: 1,
+            minLowercase: 0,
+            minDigits: 1,
+            minSymbols: 1,
+          },
         });
     } else if (url.pathname.endsWith('/accept')) {
       acceptCount += 1;
@@ -589,6 +597,7 @@ async function administratorInvitationAcceptance(
   setPhase('public invitation inspection and acceptance');
   const publicContext = await browser.newContext({ viewport: { width: 360, height: 740 } });
   const publicInspectRequests: { method: string; url: string; body: string }[] = [];
+  let readerAuthConfigRequests = 0;
   await publicContext.route('**/v1/admin/auth/invitations/**', async (route) => {
     const url = new URL(route.request().url());
     const requestBody = route.request().postData() ?? '{}';
@@ -610,6 +619,14 @@ async function administratorInvitationAcceptance(
           email: 'n•••@example.test',
           state,
           expiresAt: invitationFixture.expiresAt,
+          passwordPolicy: {
+            minLength: 15,
+            maxLength: 128,
+            minUppercase: 1,
+            minLowercase: 0,
+            minDigits: 1,
+            minSymbols: 1,
+          },
         });
     } else if (url.pathname.endsWith('/accept')) {
       acceptCount += 1;
@@ -617,8 +634,9 @@ async function administratorInvitationAcceptance(
       await respond(200, { accepted: true });
     } else await respond(404, fixtureProblem(404, 'not-found'));
   });
-  await publicContext.route('**/v1/auth/config', (route) =>
-    route.fulfill({
+  await publicContext.route('**/v1/auth/config', (route) => {
+    readerAuthConfigRequests += 1;
+    return route.fulfill({
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
@@ -638,8 +656,8 @@ async function administratorInvitationAcceptance(
         },
         googleLogin: { enabled: false },
       }),
-    }),
-  );
+    });
+  });
   const publicPage = await publicContext.newPage();
   publicPage.setDefaultTimeout(15_000);
   const publicAdminMeRequests: string[] = [];
@@ -687,6 +705,7 @@ async function administratorInvitationAcceptance(
     publicAdminMeRequests.length === 0,
     'public invitation does not query Administrator session',
   );
+  assert(readerAuthConfigRequests === 0, 'public invitation does not query Reader auth config');
   assert(!publicPage.url().includes(invitationToken), 'token is scrubbed from the visible URL');
   const privacyObservations = await publicPage.evaluate<
     { kind: string; value: string; text: string }[]
@@ -719,17 +738,26 @@ async function administratorInvitationAcceptance(
     'public inspect displays neither full email, internal invitation id, nor token',
   );
   await publicPage.getByLabel('Nombre visible').fill('Invited Admin');
-  await publicPage.getByLabel('Contraseña', { exact: true }).fill('short');
-  await publicPage.getByLabel('Confirmar contraseña').fill('different');
-  await publicPage.getByRole('button', { name: 'Aceptar invitación', exact: true }).click();
-  await publicPage.getByText(/no cumple los requisitos actuales/i).waitFor();
+  await publicPage.getByText('15–128 caracteres', { exact: true }).waitFor();
+  await publicPage.getByText('1 mayúscula(s)', { exact: true }).waitFor();
+  await publicPage.getByText('1 dígito(s)', { exact: true }).waitFor();
+  await publicPage.getByText('1 símbolo(s)', { exact: true }).waitFor();
+  assert(
+    (await publicPage.getByText(/minúscula/).count()) === 0,
+    'Administrator policy does not require lowercase letters',
+  );
+  await publicPage.getByLabel('Contraseña', { exact: true }).fill('Abcdefg123!');
+  assert(
+    await publicPage.getByRole('button', { name: 'Aceptar invitación', exact: true }).isDisabled(),
+    'eleven-character password cannot enable invitation acceptance',
+  );
   assert(getAcceptCount() === 0, 'invalid client-side password does not consume invitation');
-  await publicPage.getByLabel('Contraseña', { exact: true }).fill('Valid-Password-41!');
-  await publicPage.getByLabel('Confirmar contraseña').fill('Valid-Password-41?');
+  await publicPage.getByLabel('Contraseña', { exact: true }).fill('ADMINISTRATOR42!');
+  await publicPage.getByLabel('Confirmar contraseña').fill('ADMINISTRATOR42?');
   await publicPage.getByRole('button', { name: 'Aceptar invitación', exact: true }).click();
   await publicPage.getByText('Las contraseñas no coinciden.', { exact: true }).waitFor();
   assert(getAcceptCount() === 0, 'password mismatch does not consume invitation');
-  await publicPage.getByLabel('Confirmar contraseña').fill('Valid-Password-41!');
+  await publicPage.getByLabel('Confirmar contraseña').fill('ADMINISTRATOR42!');
   await publicPage.getByRole('button', { name: 'Aceptar invitación', exact: true }).click();
   await publicPage.getByText(/Invitación aceptada/).waitFor();
   assert(getAcceptCount() === 1, 'accept flow submits exactly once');
@@ -737,7 +765,7 @@ async function administratorInvitationAcceptance(
     () => `${JSON.stringify(localStorage)} ${JSON.stringify(sessionStorage)}`,
   );
   assert(
-    !stored.includes(invitationToken) && !stored.includes('Valid-Password-41!'),
+    !stored.includes(invitationToken) && !stored.includes('ADMINISTRATOR42!'),
     'token and password are absent from local and session storage',
   );
   assert(
@@ -745,7 +773,7 @@ async function administratorInvitationAcceptance(
     'token is absent from console and page errors',
   );
   assert(
-    emitted.every((value) => !value.includes('Valid-Password-41!')),
+    emitted.every((value) => !value.includes('ADMINISTRATOR42!')),
     'password is absent from console and page errors',
   );
   assert(

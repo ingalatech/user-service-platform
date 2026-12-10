@@ -94,6 +94,9 @@
           "expiresAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "passwordPolicy": {
+            "$ref": "#/components/schemas/PasswordPolicy"
           }
         },
         "required": [
@@ -102,6 +105,55 @@
           "expiresAt"
         ],
         "additionalProperties": false
+      },
+      "PasswordPolicy": {
+        "type": "object",
+        "properties": {
+          "minLength": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 128,
+            "example": 8
+          },
+          "maxLength": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 128,
+            "example": 128
+          },
+          "minUppercase": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 128,
+            "example": 1
+          },
+          "minLowercase": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 128,
+            "example": 1
+          },
+          "minDigits": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 128,
+            "example": 1
+          },
+          "minSymbols": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 128,
+            "example": 0
+          }
+        },
+        "required": [
+          "minLength",
+          "maxLength",
+          "minUppercase",
+          "minLowercase",
+          "minDigits",
+          "minSymbols"
+        ]
       },
       "IdentityProblemDetails": {
         "type": "object",
@@ -940,55 +992,6 @@
           "emailPassword",
           "emailVerification",
           "passwordReset"
-        ]
-      },
-      "PasswordPolicy": {
-        "type": "object",
-        "properties": {
-          "minLength": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 128,
-            "example": 8
-          },
-          "maxLength": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 128,
-            "example": 128
-          },
-          "minUppercase": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 128,
-            "example": 1
-          },
-          "minLowercase": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 128,
-            "example": 1
-          },
-          "minDigits": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 128,
-            "example": 1
-          },
-          "minSymbols": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 128,
-            "example": 0
-          }
-        },
-        "required": [
-          "minLength",
-          "maxLength",
-          "minUppercase",
-          "minLowercase",
-          "minDigits",
-          "minSymbols"
         ]
       },
       "GoogleLoginNonce": {

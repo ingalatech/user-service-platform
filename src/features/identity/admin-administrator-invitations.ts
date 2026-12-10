@@ -1284,6 +1284,7 @@ export async function inspectAdministratorInvitation(input: {
       email: masked,
       state: row.state,
       expiresAt: new Date(row.expires_at).toISOString(),
+      passwordPolicy: ADMINISTRATOR_PASSWORD_POLICY,
     });
     if (!projection.success) return { kind: 'invalid-invitation' };
     return {
