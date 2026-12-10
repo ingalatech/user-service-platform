@@ -24,7 +24,7 @@ describe('release environment files', () => {
     expect(sandbox.applicationConfig.SMTP_HOST).toBe('smtp.gmail.com');
     expect(production.applicationConfig.SMTP_HOST).toBe('smtp.gmail.com');
     expect(sandbox.applicationConfig.AUTH_MAIL_ALLOWLIST).toBe(
-      'jonatangarbuyo@gmail.com,cronistadev@gmail.com',
+      'ingaladev@gmail.com,cronistadev@gmail.com,jonatangarbuyo@gmail.com,@ingalatech.com,@yopmail.com',
     );
     expect(sandbox.applicationConfig.AUTH_RESET_PASSWORD_ACTION_URL).toBe(
       'https://rch-rugbychampagneweb-sandbox.rch-evolucion.workers.dev/usuario/restablecer',
