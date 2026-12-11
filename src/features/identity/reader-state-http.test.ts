@@ -332,6 +332,18 @@ describe('POST /v1/auth/reader-state tracer bullet', () => {
     expect(raw).not.toContain('Correct-horse-41');
   });
 
+  it('does not accept valid Reader State as a Bearer credential for /v1/me', async () => {
+    const cookie = await registerVerifyLogin('reader-state-not-bearer@example.com');
+    const issued = await readReaderStateSuccess(await issueReaderState(cookie));
+
+    const response = await get('/v1/me', {
+      headers: { authorization: `Bearer ${issued.readerState}` },
+    });
+
+    expect(response.status).toBe(401);
+    expect(response.headers.get('cache-control')).toContain('no-store');
+  });
+
   it('renews from the live session and denies issuance after sign-out', async () => {
     const cookie = await registerVerifyLogin('renew@example.com');
 

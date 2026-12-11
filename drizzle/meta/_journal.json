@@ -246,6 +246,13 @@
       "when": 1796842687546,
       "tag": "0034_magenta_spiral",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "6",
+      "when": 1797010997950,
+      "tag": "0035_reader_jwt_session",
+      "breakpoints": true
     }
   ]
 }

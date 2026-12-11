@@ -18,6 +18,11 @@ import type {
 } from './auth.js';
 import { resolveReaderStateConfig } from './reader-state.js';
 import {
+  resolveLiveReaderJwtSession,
+  verifyReaderJwt,
+  type ReaderJwtConfig,
+} from './reader-jwt.js';
+import {
   evaluateCookieMutationOrigin,
   resolveConsumerOrigins,
   resolveGatewayOrigins,
@@ -103,6 +108,7 @@ export interface IdentityRuntime {
     message: SocialIdentityUnlinkNoticeMessage,
   ): Promise<string | null>;
   readerState(): ReturnType<typeof createReaderStateAuth>;
+  readerJwtConfig(): ReaderJwtConfig;
   cookieMutationAllowed(headers: Headers): boolean;
   resolveSessionContext(headers: Headers, requestId?: string): Promise<SessionContext | null>;
   resolveAdministratorSessionContext(
@@ -420,10 +426,71 @@ export function createIdentityRuntime(input: IdentityRuntimeInput) {
     }
   }
 
+  function readerJwtConfig(): ReaderJwtConfig {
+    const { effective } = resolveSettings();
+    let secret: string;
+    let readerState: ReaderStateOptions;
+    try {
+      secret = resolveAuthSecret({
+        ENVIRONMENT: effective.config.ENVIRONMENT,
+        BETTER_AUTH_SECRET: input.env.BETTER_AUTH_SECRET,
+      });
+      readerState = resolveReaderStateConfig({
+        environment: effective.environment,
+        issuer: effective.config.AUTH_JWT_ISSUER,
+        audience: effective.config.AUTH_READER_STATE_AUDIENCE,
+        ttlSeconds: effective.config.AUTH_READER_STATE_TTL_SECONDS,
+      });
+    } catch (error) {
+      throw new RuntimeBuildFailure('config', error, effective.environment);
+    }
+    return {
+      secret,
+      issuer: readerState.issuer,
+      audience: `${readerState.audience}:reader-session:${effective.environment}`,
+    };
+  }
+
   async function resolveSessionContext(
     headers: Headers,
     requestId?: string,
   ): Promise<SessionContext | null> {
+    const authorization = headers.get('authorization');
+    if (authorization !== null) {
+      const match = /^Bearer[ \t]+([^\s]+)$/i.exec(authorization);
+      if (match?.[1] === undefined) return null;
+      try {
+        const claims = await verifyReaderJwt(match[1], readerJwtConfig());
+        if (claims === null) return null;
+        const liveSession = await resolveLiveReaderJwtSession({
+          db: input.env.DB,
+          claims,
+        });
+        return liveSession === null
+          ? null
+          : {
+              user: {
+                id: liveSession.userId,
+                email: liveSession.email,
+                emailVerified: liveSession.emailVerified,
+                realm: 'reader',
+              },
+            };
+      } catch (error) {
+        const failure = asRuntimeBuildFailure(
+          error,
+          'session',
+          settings?.effective.environment ?? buildFailureEnvironment(input.env),
+        );
+        logSessionResolveFailure({
+          phase: failure.phase,
+          requestId,
+          environment: failure.environment,
+        });
+        throw failure.original;
+      }
+    }
+
     let sessionAuth: ReturnType<typeof createIdentityAuth>;
     try {
       sessionAuth = readerAuth('deferred');
@@ -667,6 +734,7 @@ export function createIdentityRuntime(input: IdentityRuntimeInput) {
     sealSocialIdentityUnlinkNotice,
     administration: () => adminAuth('deferred'),
     readerState: readerStateAuth,
+    readerJwtConfig,
     cookieMutationAllowed,
     resolveSessionContext,
     resolveAdministratorSessionContext,

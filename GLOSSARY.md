@@ -141,12 +141,26 @@ at the remote provider.
 ### Reader Session
 
 The authoritative Better Auth session for a Reader, stored only in the Reader
-`session` table and independent from Administrator sessions. Administrative
+`session` table and independent from Administrator sessions. During migration
+it may be presented by the legacy host-only HttpOnly cookie or by the separate
+short-lived Reader JWT and rotating renewal credential; the JWT is accepted
+only while its linked Reader Session and current Reader access state remain
+active. Reader State is not a Reader Session credential. Administrative
 session management exposes only an abbreviated opaque selector and registered
 creation, update, and expiry times. Manual revocation invalidates credentials
 without changing account access or preventing a later login; workflow-driven
 revocation is recorded with its owning lifecycle event rather than a duplicate
 manual session event.
+
+### Reader JWT Session Credential
+
+An application-owned, environment-scoped credential pair for Reader API
+operations: a Bearer JWT with a maximum five-minute lifetime and a distinct
+opaque renewal credential whose digest rotates atomically in D1. It is bound to
+one authoritative Reader Session; every Bearer request checks the live session
+and current Reader access state. The access JWT stays in memory and the renewal
+credential may be held only in tab-scoped session storage. Neither is Reader
+State, an Administrator credential or an Access Token for another resource.
 
 ### Account Photo
 

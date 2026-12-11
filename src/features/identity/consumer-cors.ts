@@ -19,10 +19,9 @@ export const CONSUMER_CORS_PREFLIGHT_MAX_AGE_SECONDS = 600;
 export const CONSUMER_CORS_ALLOWED_METHODS = ['GET', 'PATCH', 'POST'] as const;
 export const ACCOUNT_PHOTO_CORS_ALLOWED_METHODS = ['DELETE', 'GET', 'POST'] as const;
 
-// JSON operations use `content-type`. `authorization` remains in the accepted
-// preflight set for compatibility with the existing direct-browser contract;
-// no User Service route treats Reader State or another Bearer value as
-// authority.
+// JSON operations use `content-type`; Reader JWT operations also use
+// `authorization`. Only the explicit Reader JWT contract accepts its own
+// Bearer credential; Reader State and other Bearer values are not authority.
 export const CONSUMER_CORS_ALLOWED_HEADERS = ['content-type', 'authorization'] as const;
 
 export interface ConsumerCorsOriginInput {
@@ -77,6 +76,10 @@ export const CONSUMER_CORS_PATHS = [
   '/auth/login',
   '/auth/google/nonce',
   '/auth/google/login',
+  '/auth/google/session/nonce',
+  '/auth/google/session',
+  '/auth/reader-session/refresh',
+  '/auth/reader-session/logout',
   '/auth/google/link/nonce',
   '/auth/google/link',
   '/auth/verify-email',

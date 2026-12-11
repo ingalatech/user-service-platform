@@ -1166,6 +1166,215 @@
         ],
         "additionalProperties": false
       },
+      "GoogleReaderJwtNonce": {
+        "type": "object",
+        "properties": {
+          "nonce": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 128
+          },
+          "loginVerifier": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "example": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expiresInSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300
+          }
+        },
+        "required": [
+          "nonce",
+          "loginVerifier",
+          "expiresInSeconds"
+        ],
+        "additionalProperties": false
+      },
+      "GoogleReaderJwtLoginResult": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "authenticated"
+                ]
+              },
+              "accessToken": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "accessTokenExpiresInSeconds": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 300
+              },
+              "refreshToken": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$",
+                "example": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "refreshTokenExpiresAt": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "description": "Unix timestamp in seconds, bounded by the authoritative Reader session expiry."
+              }
+            },
+            "required": [
+              "kind",
+              "accessToken",
+              "accessTokenExpiresInSeconds",
+              "refreshToken",
+              "refreshTokenExpiresAt"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "verification-required"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "account-exists"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "registration-disabled"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "GoogleReaderJwtLoginRequest": {
+        "type": "object",
+        "properties": {
+          "credential": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8192
+          },
+          "loginVerifier": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "example": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        },
+        "required": [
+          "credential",
+          "loginVerifier"
+        ],
+        "additionalProperties": false
+      },
+      "ReaderJwtRefreshResult": {
+        "type": "object",
+        "properties": {
+          "accessToken": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "accessTokenExpiresInSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300
+          },
+          "refreshToken": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "example": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "refreshTokenExpiresAt": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "description": "Unix timestamp in seconds, bounded by the authoritative Reader session expiry."
+          }
+        },
+        "required": [
+          "accessToken",
+          "accessTokenExpiresInSeconds",
+          "refreshToken",
+          "refreshTokenExpiresAt"
+        ],
+        "additionalProperties": false
+      },
+      "ReaderJwtRefreshRequest": {
+        "type": "object",
+        "properties": {
+          "refreshToken": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "example": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        },
+        "required": [
+          "refreshToken"
+        ],
+        "additionalProperties": false
+      },
+      "ReaderJwtLogoutResult": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "signed-out"
+            ]
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "additionalProperties": false
+      },
+      "ReaderJwtLogoutRequest": {
+        "type": "object",
+        "properties": {
+          "refreshToken": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "example": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        },
+        "required": [
+          "refreshToken"
+        ],
+        "additionalProperties": false
+      },
       "GoogleLinkNonce": {
         "type": "object",
         "properties": {
@@ -4697,7 +4906,7 @@
       "get": {
         "operationId": "getCurrentUser",
         "summary": "Resolve the current User",
-        "description": "Returns the stable application-owned current-User representation for the session carried by the request cookies. Anonymous or invalid sessions receive the standard unauthenticated Problem Details response.",
+        "description": "Returns the stable application-owned current-User representation for the legacy Reader session cookie or an explicit Reader JWT in Authorization: Bearer. When a Bearer credential is present it is authoritative: invalid or expired Bearer credentials never fall back to cookies. Anonymous or invalid sessions receive the standard unauthenticated Problem Details response.",
         "tags": [
           "identity"
         ],
@@ -4924,6 +5133,170 @@
           },
           "default": {
             "description": "Credential, nonce, authorization or session failure.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/google/session/nonce": {
+      "post": {
+        "operationId": "createGoogleReaderJwtLoginNonce",
+        "summary": "Create a one-use GIS nonce and verifier for a Reader JWT session",
+        "description": "Creates a short-lived Google Identity Services nonce and client-held verifier. Unlike the legacy cookie login, this contract does not set or require a browser cookie.",
+        "tags": [
+          "identity"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleLoginNonceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Nonce and verifier for the Google Identity Services response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleReaderJwtNonce"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Google login is disabled or the request origin is not authorized.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/google/session": {
+      "post": {
+        "operationId": "loginReaderWithGoogleJwtSession",
+        "summary": "Exchange a GIS credential for a Reader JWT session",
+        "description": "Validates Google and the one-use nonce/verifier, applies the existing Reader login and registration rules, and returns a short-lived Bearer JWT plus opaque renewal credential without setting a cookie.",
+        "tags": [
+          "identity"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleReaderJwtLoginRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Reader JWT session credentials or a bounded registration outcome.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleReaderJwtLoginResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Credential, nonce, authorization or session failure.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/reader-session/refresh": {
+      "post": {
+        "operationId": "refreshReaderJwtSession",
+        "summary": "Rotate a Reader session renewal credential",
+        "description": "Atomically consumes an opaque renewal credential and returns a replacement plus a short-lived Reader Bearer JWT. The live Reader session and access state are checked server-side.",
+        "tags": [
+          "identity"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReaderJwtRefreshRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Rotated Reader JWT session credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReaderJwtRefreshResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Renewal credential, Reader session or Reader access state is invalid.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/reader-session/logout": {
+      "post": {
+        "operationId": "logoutReaderJwtSession",
+        "summary": "Revoke a Reader JWT session",
+        "description": "Revokes the Reader session identified by its opaque renewal credential so outstanding Bearer JWTs stop authorizing immediately. It does not sign out the separate legacy cookie session.",
+        "tags": [
+          "identity"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReaderJwtLogoutRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The Reader JWT session was revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReaderJwtLogoutResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Renewal credential or Reader session is invalid.",
             "content": {
               "application/problem+json": {
                 "schema": {

@@ -15,12 +15,47 @@ former consumer JWT must no longer combine editorial presentation state with
 API bearer authority. The authoritative session, Reader State and future
 Access Tokens are separate contracts with non-overlapping uses and storage.
 
+Amended on 2026-12-11 by decision #389, specification #391 and Reader JWT
+session slice #392: GIS may exchange a validated Google credential for a
+short-lived Reader Bearer JWT and a separate rotating renewal credential. The
+JWT is bound to the existing store-backed Reader session and is not Reader
+State or an Access Token for another resource. The existing GIS cookie contract
+remains available as a distinct migration contract; the new Bearer contract
+never falls back to that cookie. Administrator and Reader State authority are
+unchanged.
+
 ## Decision
 
 Keep the host-only HttpOnly Better Auth Reader session as the authoritative
 Reader account and Reader State issuance credential. It is never exposed to
-JavaScript. Administrator credentials and sessions are isolated as specified
-by ADR-0014 and are not Reader State authority.
+JavaScript. It also remains the server-side revocation anchor for Reader JWT
+sessions. The existing GIS cookie contract is preserved during consumer
+migration; it is separate from the new Reader JWT contract and continues to
+issue only the legacy cookie response. Administrator credentials and sessions
+are isolated as specified by ADR-0014 and are not Reader State authority.
+
+The new GIS Reader JWT contract validates the Google credential under the
+existing Reader rules, then issues a private, noncacheable response containing
+an application JWT valid for at most 300 seconds and an opaque renewal
+credential. The JWT is accepted only as `Authorization: Bearer` and is bound to
+the originating Reader session. Each Bearer-authenticated Reader operation
+checks the JWT's signature, environment-specific issuer and audience, expiry,
+session binding, live session and current Reader access state. A presented
+Bearer credential is authoritative for that request: invalid or expired Bearer
+credentials fail closed and never fall back to a Reader cookie. Reader State
+and Administrator credentials are never accepted as substitutes.
+
+Renewal credentials are distinct from access JWTs, are stored only as a
+cryptographic digest in D1 and rotate atomically on use; a concurrent replay
+cannot produce two valid replacements. Renewal does not extend the underlying
+Reader session lifetime. Logout revokes the server-side Reader session and
+renewal credential so outstanding JWTs stop authorizing requests immediately.
+The legacy cookie login/sign-out contract remains separately available during
+migration and is not silently reinterpreted as this Bearer contract. Browser
+clients must keep access JWTs in memory and renewal credentials in
+tab-scoped `sessionStorage`, never `localStorage`; the renewal credential's
+JavaScript accessibility and resulting XSS exposure are accepted and must be
+documented.
 
 Reader State is a short-lived, application-owned asymmetric JWT used only for
 editorial presentation. It is not an authentication or authorization
