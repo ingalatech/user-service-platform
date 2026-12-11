@@ -364,13 +364,12 @@ export function createIdentityRuntime(input: IdentityRuntimeInput) {
       realm,
       ...(realm === 'reader' &&
       policy.googleRedirect.enabled &&
-      input.env.AUTH_GOOGLE_REDIRECT_URI !== undefined &&
       input.env.AUTH_GOOGLE_CLIENT_SECRET !== undefined
         ? {
             googleRedirectOAuth: {
               clientId: effective.config.AUTH_GOOGLE_CLIENT_ID,
               clientSecret: input.env.AUTH_GOOGLE_CLIENT_SECRET,
-              redirectUri: input.env.AUTH_GOOGLE_REDIRECT_URI,
+              redirectUri: effective.config.AUTH_GOOGLE_REDIRECT_URI,
               consumerRedirects: effective.config.AUTH_GOOGLE_CONSUMER_REDIRECTS,
               ...(input.googleCredentialKeyResolver === undefined
                 ? {}

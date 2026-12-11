@@ -1601,16 +1601,16 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
     const rejected = guardCookieMutation(c, runtime, 'no-store');
     if (rejected !== null) return rejected;
     const origin = c.req.header('origin');
-    if (
-      origin === undefined ||
-      c.env.AUTH_GOOGLE_CLIENT_SECRET === undefined ||
-      c.env.AUTH_GOOGLE_REDIRECT_URI === undefined
-    ) {
+    if (origin === undefined || c.env.AUTH_GOOGLE_CLIENT_SECRET === undefined) {
       return problem(c, 404, 'not-found', 'Not Found', undefined, 'no-store');
     }
     try {
+      const effective = resolveEffectiveConfig({
+        environment: c.env.ENVIRONMENT,
+        runtime: { ...c.env },
+      });
       const completionUrl = googleRedirectCompletionUrl(
-        c.env.AUTH_GOOGLE_CONSUMER_REDIRECTS ?? '{}',
+        effective.config.AUTH_GOOGLE_CONSUMER_REDIRECTS,
         origin,
       );
       if (completionUrl === null)
@@ -1643,9 +1643,18 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
     if (!runtime.authPolicy.googleRedirect.enabled) {
       return problem(c, 404, 'not-found', 'Not Found', undefined, 'no-store');
     }
+    let effectiveConfig: ReturnType<typeof resolveEffectiveConfig>['config'];
+    try {
+      effectiveConfig = resolveEffectiveConfig({
+        environment: c.env.ENVIRONMENT,
+        runtime: { ...c.env },
+      }).config;
+    } catch {
+      return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, 'no-store');
+    }
     if (
-      c.env.AUTH_GOOGLE_REDIRECT_URI === undefined ||
-      c.env.AUTH_GOOGLE_REDIRECT_URI !== `${new URL(c.req.url).origin}/v1/auth/google/callback`
+      effectiveConfig.AUTH_GOOGLE_REDIRECT_URI !==
+      `${new URL(c.req.url).origin}/v1/auth/google/callback`
     ) {
       return problem(c, 400, 'bad-request', 'Bad Request', undefined, 'no-store');
     }
@@ -1686,7 +1695,7 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
       return problem(c, 401, 'invalid-credentials', 'Unauthenticated', undefined, 'no-store');
     if (
       !isGoogleRedirectCompletionUrlRegistered(
-        c.env.AUTH_GOOGLE_CONSUMER_REDIRECTS ?? '{}',
+        effectiveConfig.AUTH_GOOGLE_CONSUMER_REDIRECTS,
         outcome.completionUrl,
       )
     ) {
