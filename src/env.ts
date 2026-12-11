@@ -39,6 +39,12 @@ export interface Env {
   // Client ID is deployment configuration, never a client secret.
   AUTH_GOOGLE_ENABLED?: string;
   AUTH_GOOGLE_CLIENT_ID?: string;
+  // Web OAuth redirect flow (ticket #386). Redirect URI is registered exactly
+  // with Google; the client secret is an out-of-band Worker secret.
+  AUTH_GOOGLE_REDIRECT_ENABLED?: string;
+  AUTH_GOOGLE_REDIRECT_URI?: string;
+  AUTH_GOOGLE_CONSUMER_REDIRECTS?: string;
+  AUTH_GOOGLE_CLIENT_SECRET?: string;
   AUTH_EMAIL_VERIFICATION_TTL_SECONDS?: string;
   AUTH_PASSWORD_MIN_LENGTH?: string;
   AUTH_PASSWORD_MAX_LENGTH?: string;

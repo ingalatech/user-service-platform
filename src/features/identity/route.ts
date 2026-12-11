@@ -69,6 +69,10 @@ import {
   ReaderJwtRefreshResultSchema,
   ReaderJwtLogoutRequestSchema,
   ReaderJwtLogoutResultSchema,
+  GoogleRedirectStartSchema,
+  GoogleRedirectStartRequestSchema,
+  GoogleRedirectCodeExchangeRequestSchema,
+  ReaderJwtCredentialsSchema,
   GoogleLinkNonceRequestSchema,
   GoogleLinkNonceSchema,
   GoogleLinkRequestSchema,
@@ -873,6 +877,80 @@ export const readerJwtLogoutRoute = createRoute({
       description: 'The Reader JWT session was revoked.',
     },
     ...problemResponses('Renewal credential or Reader session is invalid.'),
+  },
+});
+
+export const googleRedirectStartRoute = createRoute({
+  method: 'post',
+  path: '/auth/google/redirect',
+  operationId: 'startGoogleReaderRedirectLogin',
+  summary: 'Start Google Reader login by OAuth redirect',
+  description:
+    'Starts a browser-bound Authorization Code flow for the exact Consumer Origin; accepts no return destination.',
+  tags: ['identity'],
+  request: {
+    body: { content: { 'application/json': { schema: GoogleRedirectStartRequestSchema } } },
+  },
+  responses: {
+    200: {
+      content: { 'application/json': { schema: GoogleRedirectStartSchema } },
+      description: 'Google authorization URL.',
+    },
+    ...problemResponses(
+      'Google redirect login is disabled or the Consumer Origin is not registered.',
+    ),
+  },
+});
+
+export const googleRedirectCallbackRoute = createRoute({
+  method: 'get',
+  path: '/auth/google/callback',
+  operationId: 'completeGoogleReaderRedirectLogin',
+  summary: 'Complete Google Reader OAuth redirect login',
+  description:
+    'Consumes the browser-bound OAuth attempt and redirects only to its registered Consumer completion URL.',
+  tags: ['identity'],
+  request: {
+    query: z
+      .object({
+        code: z.string().max(4096).optional(),
+        state: z.string().max(256).optional(),
+        error: z.string().max(128).optional(),
+        error_description: z.string().max(512).optional(),
+        scope: z.string().max(512).optional(),
+        authuser: z.string().max(32).optional(),
+        prompt: z.string().max(128).optional(),
+        iss: z.string().max(128).optional(),
+      })
+      .strict(),
+  },
+  responses: {
+    302: { description: 'Redirect to the registered consumer completion URL.' },
+    ...problemResponses(
+      'Invalid, expired, reused, or failed OAuth attempt; invalid callbacks never redirect.',
+    ),
+  },
+});
+
+export const googleRedirectCodeExchangeRoute = createRoute({
+  method: 'post',
+  path: '/auth/google/redirect/exchange',
+  operationId: 'exchangeGoogleReaderRedirectCode',
+  summary: 'Exchange a Google redirect code for Reader JWT credentials',
+  description:
+    'Atomically consumes the short-lived code for its registered consumer and client-held verifier, returning the same Reader JWT session contract as GIS.',
+  tags: ['identity'],
+  request: {
+    body: {
+      content: { 'application/json': { schema: GoogleRedirectCodeExchangeRequestSchema } },
+    },
+  },
+  responses: {
+    200: {
+      content: { 'application/json': { schema: ReaderJwtCredentialsSchema } },
+      description: 'Reader JWT session credentials.',
+    },
+    ...problemResponses('Code, verifier, consumer, or Reader session is invalid or expired.'),
   },
 });
 

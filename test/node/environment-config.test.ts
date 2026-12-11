@@ -23,6 +23,8 @@ describe('release environment files', () => {
     expect(production.filesBucketName).toBeUndefined();
     expect(sandbox.applicationConfig.SMTP_HOST).toBe('smtp.gmail.com');
     expect(production.applicationConfig.SMTP_HOST).toBe('smtp.gmail.com');
+    expect(sandbox.applicationConfig.AUTH_GOOGLE_REDIRECT_ENABLED).toBe('false');
+    expect(production.applicationConfig.AUTH_GOOGLE_REDIRECT_ENABLED).toBe('false');
     expect(sandbox.applicationConfig.AUTH_MAIL_ALLOWLIST).toBe(
       'ingaladev@gmail.com,cronistadev@gmail.com,jonatangarbuyo@gmail.com,@ingalatech.com,@yopmail.com',
     );
@@ -90,6 +92,7 @@ describe('release environment files', () => {
     ['duplicate', 'ENVIRONMENT=sandbox\nENVIRONMENT=sandbox'],
     ['unknown', 'NOT_ALLOWED=value'],
     ['secret', 'SMTP_PASSWORD=value'],
+    ['Google OAuth secret', 'AUTH_GOOGLE_CLIENT_SECRET=value'],
     ['missing', ''],
   ])('rejects %s entries without echoing values', (_kind, text) => {
     expect(() => parseEnvironmentFile(text)).toThrow();

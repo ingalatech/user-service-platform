@@ -91,6 +91,7 @@ import { z } from 'zod';
 import { createIdentityRuntime } from './identity-runtime.js';
 import type { IdentityRuntime } from './identity-runtime.js';
 import { resolveAuthSecret } from './secret.js';
+import type { JWTVerifyGetKey } from 'jose';
 import { createPasswordPolicyProblemDetails } from './problem.js';
 import { readEffectivePasswordPolicy } from './password-policy.js';
 import {
@@ -105,13 +106,26 @@ import {
   rotateReaderJwtCredentials,
 } from './reader-jwt.js';
 import {
+  GoogleRedirectAuthorizationResultSchema,
+  GoogleRedirectOAuthResultSchema,
+  googleRedirectCompletionUrl,
+  isGoogleRedirectCompletionUrlRegistered,
+  googleLoginResultUrl,
+  type GoogleRedirectResult,
+} from './google-redirect.js';
+import {
+  consumeGoogleRedirectAttempt,
+  consumeGoogleRedirectCode,
+  createGoogleRedirectAttempt,
+  issueGoogleRedirectCode,
+} from './google-redirect-code.js';
+import {
   GOOGLE_LINK_BROWSER_COOKIE,
   clearGoogleLinkBrowserBindingCookie,
   completeGoogleIdentityLink,
   createGoogleLinkNonce,
   googleLinkBrowserBindingCookie,
 } from './google-link.js';
-import type { JWTVerifyGetKey } from 'jose';
 import { authorizeFirstAdministratorWithServiceKey } from './service-key.js';
 import { createFirstAdministratorWithServiceKey } from './admin-first-administrator.js';
 import {
@@ -178,6 +192,9 @@ import {
   googleReaderJwtLoginRoute,
   readerJwtRefreshRoute,
   readerJwtLogoutRoute,
+  googleRedirectStartRoute,
+  googleRedirectCallbackRoute,
+  googleRedirectCodeExchangeRoute,
   googleLinkNonceRoute,
   googleLinkRoute,
   checkPasswordResetRoute,
@@ -234,7 +251,11 @@ const IssuedReaderJwtSessionSchema = z
   })
   .strict();
 
-function requestIdentityRuntime(c: IdentityContext, authMailer?: AuthMailer): IdentityRuntime {
+function requestIdentityRuntime(
+  c: IdentityContext,
+  authMailer?: AuthMailer,
+  googleCredentialKeyResolver?: JWTVerifyGetKey,
+): IdentityRuntime {
   let executionContext: { waitUntil(task: Promise<unknown>): void } | undefined;
   try {
     const workerContext = c.executionCtx;
@@ -253,6 +274,7 @@ function requestIdentityRuntime(c: IdentityContext, authMailer?: AuthMailer): Id
     requestUrl: c.req.url,
     ...(executionContext === undefined ? {} : { executionContext }),
     authMailer,
+    ...(googleCredentialKeyResolver === undefined ? {} : { googleCredentialKeyResolver }),
   });
 }
 
@@ -584,6 +606,12 @@ function guardCookieMutation(
 
 function forwardSessionCookies(c: IdentityContext, cookies: readonly string[]): void {
   for (const cookie of cookies) {
+    c.header('Set-Cookie', cookie, { append: true });
+  }
+}
+
+function forwardResponseCookies(c: IdentityContext, response: Response): void {
+  for (const cookie of response.headers.getSetCookie()) {
     c.header('Set-Cookie', cookie, { append: true });
   }
 }
@@ -1492,6 +1520,7 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
         },
         passwordPolicy: effectivePasswordPolicy.policy,
         googleLogin: policy.googleLogin,
+        googleRedirect: policy.googleRedirect,
       },
       200,
       { 'Cache-Control': 'no-store' },
@@ -1743,6 +1772,235 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
         return problem(c, 401, 'invalid-credentials', 'Unauthenticated', undefined, noStore);
       }
       return c.json({ kind: 'signed-out' as const }, 200, { 'Cache-Control': noStore });
+    } catch {
+      return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, noStore);
+    }
+  });
+
+  router.openapi(googleRedirectStartRoute, async (c) => {
+    c.header('Cache-Control', 'no-store');
+    const runtime = requestIdentityRuntime(c, override, options.googleCredentialKeyResolver);
+    if (!runtime.authPolicy.googleRedirect.enabled) {
+      return problem(c, 404, 'not-found', 'Not Found', undefined, 'no-store');
+    }
+    const rejected = guardCookieMutation(c, runtime, 'no-store');
+    if (rejected !== null) return rejected;
+    const origin = c.req.header('origin');
+    if (origin === undefined || c.env.AUTH_GOOGLE_CLIENT_SECRET === undefined) {
+      return problem(c, 404, 'not-found', 'Not Found', undefined, 'no-store');
+    }
+    try {
+      const effective = resolveEffectiveConfig({
+        environment: c.env.ENVIRONMENT,
+        runtime: { ...c.env },
+      });
+      const completionUrl = googleRedirectCompletionUrl(
+        effective.config.AUTH_GOOGLE_CONSUMER_REDIRECTS,
+        origin,
+      );
+      if (completionUrl === null)
+        return problem(c, 403, 'forbidden', 'Forbidden', undefined, 'no-store');
+      const start = await runtime.authentication().api.beginGoogleRedirectOAuth({
+        body: { callbackURL: completionUrl },
+        headers: c.req.raw.headers,
+        asResponse: true,
+      });
+      forwardResponseCookies(c, start);
+      if (!start.ok) {
+        return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, 'no-store');
+      }
+      const payload: unknown = await start.json().catch(() => null);
+      const parsed = GoogleRedirectAuthorizationResultSchema.safeParse(payload);
+      if (!parsed.success)
+        return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, 'no-store');
+      const authorization = new URL(parsed.data.authorizationUrl);
+      const state = authorization.searchParams.get('state');
+      if (
+        state === null ||
+        !(await createGoogleRedirectAttempt({
+          db: c.env.DB,
+          state,
+          consumerOrigin: origin,
+          verifier: c.req.valid('json').verifier,
+        }))
+      ) {
+        return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, 'no-store');
+      }
+      return c.json({ authorizationUrl: parsed.data.authorizationUrl }, 200, {
+        'Cache-Control': 'no-store',
+      });
+    } catch {
+      return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, 'no-store');
+    }
+  });
+
+  router.openapi(googleRedirectCallbackRoute, async (c) => {
+    c.header('Cache-Control', 'no-store');
+    c.header('Referrer-Policy', 'no-referrer');
+    const runtime = requestIdentityRuntime(c, override, options.googleCredentialKeyResolver);
+    if (!runtime.authPolicy.googleRedirect.enabled) {
+      return problem(c, 404, 'not-found', 'Not Found', undefined, 'no-store');
+    }
+    let effectiveConfig: ReturnType<typeof resolveEffectiveConfig>['config'];
+    try {
+      effectiveConfig = resolveEffectiveConfig({
+        environment: c.env.ENVIRONMENT,
+        runtime: { ...c.env },
+      }).config;
+    } catch {
+      return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, 'no-store');
+    }
+    if (
+      effectiveConfig.AUTH_GOOGLE_REDIRECT_URI !==
+      `${new URL(c.req.url).origin}/v1/auth/google/callback`
+    ) {
+      return problem(c, 400, 'bad-request', 'Bad Request', undefined, 'no-store');
+    }
+    const query = c.req.valid('query');
+    if (query.iss !== undefined && query.iss !== 'https://accounts.google.com') {
+      return problem(c, 400, 'bad-request', 'Bad Request', undefined, 'no-store');
+    }
+    if (query.state === undefined)
+      return problem(c, 400, 'bad-request', 'Bad Request', undefined, 'no-store');
+    const completed = await runtime.authentication().api.completeGoogleRedirectOAuth({
+      query: { state: query.state },
+      body: {
+        state: query.state,
+        ...(query.code === undefined ? {} : { code: query.code }),
+        ...(query.error === undefined ? {} : { error: query.error }),
+      },
+      headers: c.req.raw.headers,
+      asResponse: true,
+    });
+    forwardResponseCookies(c, completed);
+    const payload: unknown = await completed.json().catch(() => null);
+    const parsed = GoogleRedirectOAuthResultSchema.safeParse(payload);
+    if (!parsed.success) {
+      return problem(c, 400, 'bad-request', 'Bad Request', undefined, 'no-store');
+    }
+    const outcome = parsed.data;
+    if (outcome.kind === 'invalid-attempt') {
+      return problem(c, 400, 'bad-request', 'Bad Request', undefined, 'no-store');
+    }
+    if (outcome.kind === 'invalid-credential') {
+      await consumeGoogleRedirectAttempt({ db: c.env.DB, state: query.state });
+      return problem(c, 401, 'invalid-credentials', 'Unauthenticated', undefined, 'no-store');
+    }
+    const attempt = await consumeGoogleRedirectAttempt({ db: c.env.DB, state: query.state });
+    if (new URL(outcome.completionUrl).origin !== attempt?.consumerOrigin) {
+      return problem(c, 400, 'bad-request', 'Bad Request', undefined, 'no-store');
+    }
+    if (
+      !isGoogleRedirectCompletionUrlRegistered(
+        effectiveConfig.AUTH_GOOGLE_CONSUMER_REDIRECTS,
+        outcome.completionUrl,
+      )
+    ) {
+      return problem(c, 400, 'bad-request', 'Bad Request', undefined, 'no-store');
+    }
+    let result: GoogleRedirectResult = 'cancelled';
+    let code: string | null = null;
+    if (outcome.kind === 'verified-identity') {
+      const issued = await runtime.authentication().api.issueGoogleReaderSession({
+        body: { ...outcome.identity, sessionMode: 'jwt' },
+        headers: c.req.raw.headers,
+        asResponse: true,
+      });
+      const issuedPayload: unknown = await issued
+        .clone()
+        .json()
+        .catch(() => null);
+      const sessionResult = z
+        .object({
+          kind: z.enum([
+            'authenticated',
+            'verification-required',
+            'account-exists',
+            'registration-disabled',
+          ]),
+          sessionId: z.string().optional(),
+          userId: z.string().optional(),
+        })
+        .safeParse(issuedPayload);
+      if (!issued.ok || !sessionResult.success)
+        return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, 'no-store');
+      result = sessionResult.data.kind;
+      if (result === 'authenticated') {
+        if (sessionResult.data.sessionId === undefined || sessionResult.data.userId === undefined) {
+          return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, 'no-store');
+        }
+        code = await issueGoogleRedirectCode({
+          db: c.env.DB,
+          attemptId: query.state,
+          consumerOrigin: attempt.consumerOrigin,
+          verifierDigest: attempt.verifierDigest,
+          sessionId: sessionResult.data.sessionId,
+        });
+        if (code === null)
+          return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, 'no-store');
+      }
+      if (result === 'verification-required' && outcome.identity.email !== null) {
+        const delivery = await runtime.authentication().api.sendVerificationEmail({
+          body: { email: outcome.identity.email },
+          headers: c.req.raw.headers,
+          asResponse: true,
+        });
+        if (!delivery.ok)
+          return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, 'no-store');
+      }
+    }
+    const response = c.redirect(googleLoginResultUrl(outcome.completionUrl, result, code), 302);
+    response.headers.set('Cache-Control', 'no-store');
+    response.headers.set('Referrer-Policy', 'no-referrer');
+    return response;
+  });
+
+  router.openapi(googleRedirectCodeExchangeRoute, async (c) => {
+    const noStore = 'private, no-store';
+    c.header('Cache-Control', noStore);
+    const runtime = requestIdentityRuntime(c, override, options.googleCredentialKeyResolver);
+    if (!runtime.authPolicy.googleRedirect.enabled) {
+      return problem(c, 404, 'not-found', 'Not Found', undefined, noStore);
+    }
+    const rejected = guardCookieMutation(c, runtime, noStore);
+    if (rejected !== null) return rejected;
+    const origin = c.req.header('origin');
+    if (origin === undefined) {
+      return problem(c, 401, 'invalid-credentials', 'Unauthenticated', undefined, noStore);
+    }
+    const effective = resolveEffectiveConfig({
+      environment: c.env.ENVIRONMENT,
+      runtime: { ...c.env },
+    });
+    if (
+      googleRedirectCompletionUrl(effective.config.AUTH_GOOGLE_CONSUMER_REDIRECTS, origin) === null
+    ) {
+      return problem(c, 401, 'invalid-credentials', 'Unauthenticated', undefined, noStore);
+    }
+    const sessionId = await consumeGoogleRedirectCode({
+      db: c.env.DB,
+      ...c.req.valid('json'),
+      consumerOrigin: origin,
+    });
+    if (sessionId === null) {
+      return problem(c, 401, 'invalid-credentials', 'Unauthenticated', undefined, noStore);
+    }
+    try {
+      const session = await c.env.DB.prepare('SELECT user_id AS userId FROM session WHERE id = ?')
+        .bind(sessionId)
+        .first<{ readonly userId: string }>();
+      if (session === null) {
+        return problem(c, 401, 'invalid-credentials', 'Unauthenticated', undefined, noStore);
+      }
+      const credentials = await issueReaderJwtCredentials({
+        db: c.env.DB,
+        identity: { sessionId, userId: session.userId },
+        config: runtime.readerJwtConfig(),
+      });
+      if (credentials === null) {
+        return problem(c, 401, 'invalid-credentials', 'Unauthenticated', undefined, noStore);
+      }
+      return c.json(credentials, 200, { 'Cache-Control': noStore });
     } catch {
       return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, noStore);
     }

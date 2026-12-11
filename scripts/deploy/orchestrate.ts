@@ -238,7 +238,7 @@ export async function runPromotion(
     const manifest = parseVersionManifest(versionDetails.annotationValues);
     assertRequiredSecretBindings(
       versionDetails,
-      requiredSecretNamesForTransport(manifest.mailTransport),
+      requiredSecretNamesForTransport(manifest.mailTransport, manifest.googleRedirectEnabled),
     );
     const versionUrl = versionUrlForVerifiedVersion(request.resolved, versionDetails);
     const [smokeCommand, smokeArgs] = promotionSmokeCommand(request.resolved.environment);

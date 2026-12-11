@@ -47,6 +47,9 @@ const SANDBOX_RESOLVED: ResolvedDeployment = {
     AUTH_SOCIAL_PROVIDERS: '',
     AUTH_GOOGLE_ENABLED: 'false',
     AUTH_GOOGLE_CLIENT_ID: '',
+    AUTH_GOOGLE_REDIRECT_ENABLED: 'false',
+    AUTH_GOOGLE_REDIRECT_URI: '',
+    AUTH_GOOGLE_CONSUMER_REDIRECTS: '{}',
     AUTH_EMAIL_VERIFICATION_TTL_SECONDS: '3600',
     ADMIN_INVITATION_TTL_SECONDS: '86400',
     FIRST_ADMINISTRATOR_DESTINATION: '',
@@ -185,6 +188,35 @@ describe('wrangler config materialization', () => {
       AUTH_MAIL_FROM: 'User Service <jg@ingalatech.com>',
       AUTH_MAIL_ALLOWLIST: 'jonatangarbuyo@gmail.com,jg@ingalatech.com',
     });
+  });
+
+  it('preserves explicitly configured loopback HTTP completion in the materialized profile', () => {
+    const consumerOrigin = 'http://127.0.0.1:4321';
+    const materialized = buildTargetWranglerConfig({
+      ...SANDBOX_RESOLVED,
+      applicationConfig: {
+        ...SANDBOX_RESOLVED.applicationConfig,
+        AUTH_GOOGLE_REDIRECT_ENABLED: 'true',
+        AUTH_GOOGLE_CLIENT_ID: '1234567890-materialized.apps.googleusercontent.com',
+        AUTH_GOOGLE_REDIRECT_URI: 'https://identity.example.test/v1/auth/google/callback',
+        AUTH_GOOGLE_CONSUMER_REDIRECTS: JSON.stringify({
+          [consumerOrigin]: `${consumerOrigin}/auth/complete`,
+        }),
+        AUTH_CONSUMER_ORIGINS: consumerOrigin,
+      },
+    });
+    const compiled = JSON.parse(materialized.define[COMPILED_CONFIG_DEFINE_NAME]) as Record<
+      string,
+      string
+    >;
+
+    expect(compiled.AUTH_GOOGLE_CONSUMER_REDIRECTS).toBe(
+      JSON.stringify({ [consumerOrigin]: `${consumerOrigin}/auth/complete` }),
+    );
+    expect(compiled.AUTH_CONSUMER_ORIGINS).toBe(consumerOrigin);
+    expect(() => {
+      assertCompiledConfigDefineContract(materialized);
+    }).not.toThrow();
   });
 
   it('builds promotion config from target identity without application configuration', () => {

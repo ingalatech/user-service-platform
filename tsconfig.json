@@ -17,6 +17,7 @@
     "scripts",
     "test",
     "vitest.config.ts",
+    "vitest.compiled-profile.config.ts",
     "vitest.harness.config.ts",
     "drizzle.config.ts"
   ]

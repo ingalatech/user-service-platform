@@ -12,6 +12,7 @@ describe('resolveAuthPolicy', () => {
       requireEmailVerification: true,
       socialProviders: [],
       googleLogin: { enabled: false },
+      googleRedirect: { enabled: false },
     });
   });
 
@@ -29,6 +30,7 @@ describe('resolveAuthPolicy', () => {
       requireEmailVerification: false,
       socialProviders: [],
       googleLogin: { enabled: false },
+      googleRedirect: { enabled: false },
       emailVerificationTTLSeconds: 7200,
       passwordPolicy: DEFAULT_AUTH_POLICY.passwordPolicy,
     });
@@ -47,6 +49,7 @@ describe('resolveAuthPolicy', () => {
       requireEmailVerification: true,
       socialProviders: [],
       googleLogin: { enabled: false },
+      googleRedirect: { enabled: false },
       emailVerificationTTLSeconds: 3600,
       passwordPolicy: DEFAULT_AUTH_POLICY.passwordPolicy,
     });

@@ -329,6 +329,121 @@ describe('resolveEffectiveConfig', () => {
     ).toThrow(/SMTP_SECURE/);
   });
 
+  it('validates exact HTTPS Google redirect and registered consumer completions only when enabled', () => {
+    expect(() => resolveEffectiveConfig({ environment: 'test', runtime: {} })).not.toThrow();
+    const valid = {
+      AUTH_GOOGLE_REDIRECT_ENABLED: 'true',
+      AUTH_GOOGLE_CLIENT_ID: '1234567890-fixture.apps.googleusercontent.com',
+      AUTH_GOOGLE_REDIRECT_URI: 'https://identity.example.test/v1/auth/google/callback',
+      AUTH_GOOGLE_CONSUMER_REDIRECTS: JSON.stringify({
+        'https://consumer.example.test': 'https://consumer.example.test/auth/complete',
+      }),
+      AUTH_CONSUMER_ORIGINS: 'https://consumer.example.test',
+    };
+    expect(() => resolveEffectiveConfig({ environment: 'test', runtime: valid })).not.toThrow();
+    expect(() =>
+      resolveEffectiveConfig({
+        environment: 'test',
+        runtime: {
+          ...valid,
+          AUTH_GOOGLE_CONSUMER_REDIRECTS:
+            '{"https://other.example.test":"https://other.example.test/"}',
+        },
+      }),
+    ).toThrow(/registered Consumer Origin/);
+    expect(() =>
+      resolveEffectiveConfig({
+        environment: 'test',
+        runtime: {
+          ...valid,
+          AUTH_GOOGLE_REDIRECT_URI: 'https://identity.example.test/callback?returnTo=x',
+        },
+      }),
+    ).toThrow(/HTTPS redirect URI/);
+  });
+
+  it.each(['localhost', '127.0.0.1', '[::1]'])(
+    'accepts an explicitly registered HTTP completion at loopback host %s',
+    (host) => {
+      const origin = `http://${host}:4321`;
+      const loopbackConfig = {
+        AUTH_GOOGLE_REDIRECT_ENABLED: 'true',
+        AUTH_GOOGLE_CLIENT_ID: '1234567890-fixture.apps.googleusercontent.com',
+        AUTH_GOOGLE_REDIRECT_URI: 'https://identity.example.test/v1/auth/google/callback',
+        AUTH_GOOGLE_CONSUMER_REDIRECTS: JSON.stringify({
+          [origin]: `${origin}/auth/complete`,
+        }),
+        AUTH_CONSUMER_ORIGINS: origin,
+      };
+
+      expect(() =>
+        resolveEffectiveConfig({ environment: 'test', runtime: loopbackConfig }),
+      ).not.toThrow();
+    },
+  );
+
+  it.each([
+    [
+      'remote HTTP origin',
+      'http://consumer.example.test:4321',
+      'http://consumer.example.test:4321/auth/complete',
+    ],
+    ['mismatched loopback port', 'http://localhost:4321', 'http://localhost:4322/auth/complete'],
+    ['mismatched loopback host', 'http://localhost:4321', 'http://127.0.0.1:4321/auth/complete'],
+  ])('rejects %s for a Google completion', (_label, origin, completion) => {
+    expect(() =>
+      resolveEffectiveConfig({
+        environment: 'test',
+        runtime: {
+          AUTH_GOOGLE_REDIRECT_ENABLED: 'true',
+          AUTH_GOOGLE_CLIENT_ID: '1234567890-fixture.apps.googleusercontent.com',
+          AUTH_GOOGLE_REDIRECT_URI: 'https://identity.example.test/v1/auth/google/callback',
+          AUTH_GOOGLE_CONSUMER_REDIRECTS: JSON.stringify({ [origin]: completion }),
+          AUTH_CONSUMER_ORIGINS: origin,
+        },
+      }),
+    ).toThrow(/registered Consumer Origin/);
+  });
+
+  it('continues requiring HTTPS for Google callbacks even with loopback consumers', () => {
+    expect(() =>
+      resolveEffectiveConfig({
+        environment: 'test',
+        runtime: {
+          AUTH_GOOGLE_REDIRECT_ENABLED: 'true',
+          AUTH_GOOGLE_CLIENT_ID: '1234567890-fixture.apps.googleusercontent.com',
+          AUTH_GOOGLE_REDIRECT_URI: 'http://localhost:8787/v1/auth/google/callback',
+          AUTH_GOOGLE_CONSUMER_REDIRECTS: JSON.stringify({
+            'http://localhost:4321': 'http://localhost:4321/auth/complete',
+          }),
+          AUTH_CONSUMER_ORIGINS: 'http://localhost:4321',
+        },
+      }),
+    ).toThrow(/HTTPS redirect URI/);
+  });
+
+  it('accepts loopback HTTP in a compiled profile after profile-key validation', () => {
+    const origin = 'http://localhost:4321';
+    const compiledProfile = {
+      ...LOCAL_PROFILE,
+      ENVIRONMENT: 'production',
+      AUTH_GOOGLE_REDIRECT_ENABLED: 'true',
+      AUTH_GOOGLE_CLIENT_ID: '1234567890-compiled.apps.googleusercontent.com',
+      AUTH_GOOGLE_REDIRECT_URI: 'https://identity.example.test/v1/auth/google/callback',
+      AUTH_GOOGLE_CONSUMER_REDIRECTS: JSON.stringify({
+        [origin]: `${origin}/auth/complete`,
+      }),
+      AUTH_CONSUMER_ORIGINS: origin,
+    } satisfies NonSecretProfile;
+
+    expect(() =>
+      resolveEffectiveConfig({
+        compiledProfile,
+        runtime: { AUTH_CONSUMER_ORIGINS: 'https://ignored.test' },
+      }),
+    ).not.toThrow();
+  });
+
   it('never echoes runtime values in validation errors', () => {
     let message = '';
     try {
