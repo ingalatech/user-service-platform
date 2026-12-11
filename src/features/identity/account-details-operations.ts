@@ -1,3 +1,4 @@
+import type { D1Database } from '@cloudflare/workers-types';
 import type { AccountDetails, UpdateAccountDetails } from './contract.js';
 import { callIdentityEngine, readIdentityEngineFailure, responseCookies } from './engine-result.js';
 import type { IdentityRuntime } from './identity-runtime.js';
@@ -17,15 +18,29 @@ export type AccountDetailsUpdateOutcome =
   | { readonly kind: 'internal-error' };
 
 // Account Details operations are an application-owned Identity capability.
-// Better Auth owns session resolution and persistence; this module owns the
-// safe projection and maps engine outcomes into the public feature boundary.
-export function createAccountDetailsOperations(runtime: IdentityRuntime) {
+// Better Auth owns cookie-authenticated persistence; Bearer-authenticated
+// Reader updates use the already validated session identity and D1 directly.
+// This module owns the safe projection and maps outcomes to the feature boundary.
+export function createAccountDetailsOperations(runtime: IdentityRuntime, db: D1Database) {
   const auth = runtime.authentication();
 
   async function read(headers: Headers): Promise<AccountDetailsReadOutcome> {
     try {
       const identity = await runtime.resolveSessionContext(headers);
       if (identity === null) return { kind: 'unauthenticated' };
+      if (headers.has('authorization')) {
+        const user = await db
+          .prepare(
+            `SELECT first_name AS firstName, last_name AS lastName,
+                    birth_date AS birthDate, phone, image
+             FROM "user" WHERE id = ?`,
+          )
+          .bind(identity.user.id)
+          .first();
+        return user === null
+          ? { kind: 'unauthenticated' }
+          : { kind: 'success', value: projectAccountDetails(user) };
+      }
       const session = await auth.api.getSession({
         headers,
         query: { disableCookieCache: true },
@@ -43,6 +58,37 @@ export function createAccountDetailsOperations(runtime: IdentityRuntime) {
   ): Promise<AccountDetailsUpdateOutcome> {
     const identity = await runtime.resolveSessionContext(headers);
     if (identity === null) return { kind: 'unauthenticated' };
+    if (headers.has('authorization')) {
+      const columns = [
+        { property: 'firstName', column: 'first_name' },
+        { property: 'lastName', column: 'last_name' },
+        { property: 'birthDate', column: 'birth_date' },
+        { property: 'phone', column: 'phone' },
+        { property: 'image', column: 'image' },
+      ] as const;
+      const assignments: string[] = [];
+      const values: (string | number | null)[] = [];
+      for (const field of columns) {
+        const value = patch[field.property];
+        if (value === undefined) continue;
+        assignments.push(`"${field.column}" = ?`);
+        values.push(value);
+      }
+      assignments.push('updated_at = ?');
+      values.push(Math.floor(Date.now() / 1_000));
+      values.push(identity.user.id);
+      try {
+        const updated = await db
+          .prepare(`UPDATE "user" SET ${assignments.join(', ')} WHERE id = ?`)
+          .bind(...values)
+          .run();
+        return updated.meta.changes === 1
+          ? { kind: 'success', cookies: [] }
+          : { kind: 'unauthenticated' };
+      } catch {
+        return { kind: 'internal-error' };
+      }
+    }
     // In pinned Better Auth 1.7.12, updateUser awaits the D1 adapter update
     // before signing/reissuing its session cookie. Cookie/cache work can still
     // fail after D1 commits; that commit and HTTP response delivery are not a

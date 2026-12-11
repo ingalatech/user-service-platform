@@ -1050,7 +1050,7 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
   router.openapi(accountDetailsRoute, async (c) => {
     c.header('Cache-Control', 'private, no-store');
     const runtime = requestIdentityRuntime(c, override);
-    const result = await createAccountDetailsOperations(runtime).read(c.req.raw.headers);
+    const result = await createAccountDetailsOperations(runtime, c.env.DB).read(c.req.raw.headers);
     if (result.kind === 'unauthenticated') {
       return problem(c, 401, 'unauthenticated', 'Unauthenticated');
     }
@@ -1097,7 +1097,7 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
     const rejected = guardCookieMutation(c, runtime, 'private, no-store');
     if (rejected !== null) return rejected;
     const patch = c.req.valid('json');
-    const accountDetails = createAccountDetailsOperations(runtime);
+    const accountDetails = createAccountDetailsOperations(runtime, c.env.DB);
     const updateDetails = () => accountDetails.update(c.req.raw.headers, patch);
     const result =
       patch.image === undefined

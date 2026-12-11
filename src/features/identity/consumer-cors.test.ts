@@ -368,6 +368,35 @@ describe('public consumer operation CORS responses', () => {
 });
 
 describe('consumer CORS preflight', () => {
+  it('allows the registered localhost preflight for redirect-code exchange and rejects another port', async () => {
+    const localOrigin = 'http://localhost:4321';
+    const overrides = { AUTH_CONSUMER_ORIGINS: localOrigin };
+    const allowed = await options(
+      '/v1/auth/google/redirect/exchange',
+      {
+        origin: localOrigin,
+        'access-control-request-method': 'POST',
+        'access-control-request-headers': 'content-type',
+      },
+      overrides,
+    );
+    expect(allowed.status).toBe(204);
+    expect(allowed.headers.get('access-control-allow-origin')).toBe(localOrigin);
+    expect(allowed.headers.get('access-control-allow-methods')).toContain('POST');
+
+    const denied = await options(
+      '/v1/auth/google/redirect/exchange',
+      {
+        origin: 'http://localhost:4322',
+        'access-control-request-method': 'POST',
+        'access-control-request-headers': 'content-type',
+      },
+      overrides,
+    );
+    expect(denied.status).toBe(403);
+    expect(denied.headers.get('access-control-allow-origin')).toBeNull();
+  });
+
   it('grants the versioned no-name registration to the same approved consumer origin', async () => {
     const overrides = { AUTH_CONSUMER_ORIGINS: CONSUMER_ORIGIN };
     const preflight = await options(
