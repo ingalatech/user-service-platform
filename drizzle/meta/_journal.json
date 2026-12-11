@@ -246,13 +246,6 @@
       "when": 1796842687546,
       "tag": "0034_magenta_spiral",
       "breakpoints": true
-    },
-    {
-      "idx": 35,
-      "version": "6",
-      "when": 1796944112572,
-      "tag": "0035_google_redirect_attempt",
-      "breakpoints": true
     }
   ]
 }

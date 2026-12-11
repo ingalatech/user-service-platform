@@ -1,7 +1,7 @@
 import { applyD1Migrations, env } from 'cloudflare:test';
 import type { D1Migration } from 'cloudflare:test';
 import { generateKeyPair, SignJWT } from 'jose';
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../app.js';
 import type { Env } from '../../env.js';
 import { GOOGLE_LOGIN_BROWSER_COOKIE } from './google-login.js';
@@ -14,33 +14,11 @@ const redirectUri = 'https://identity.fixture.test/v1/auth/google/callback';
 const redirects = JSON.stringify({ [consumerOrigin]: `${consumerOrigin}/auth/complete` });
 const keyPair = await generateKeyPair('RS256', { modulusLength: 2048 });
 let tokenExchanges = 0;
+let activeNonce = '';
+const redeemedCodes = new Set<string>();
+const originalFetch = globalThis.fetch;
 const app = createApp({
   googleCredentialKeyResolver: () => keyPair.publicKey,
-  googleOAuthFetch: async (_input, init) => {
-    tokenExchanges += 1;
-    const params = new URLSearchParams(init?.body as string);
-    expect(params.get('grant_type')).toBe('authorization_code');
-    expect(params.get('code_verifier')).toMatch(/^[A-Za-z0-9_-]+$/);
-    const attempt = await db
-      .prepare('SELECT nonce FROM reader_google_redirect_attempt ORDER BY expires_at DESC LIMIT 1')
-      .first<{ nonce: string }>();
-    if (attempt === null) return Response.json({}, { status: 400 });
-    const code = params.get('code');
-    if (code === 'invalid-id-token') return Response.json({ id_token: 'not-an-id-token' });
-    const identity =
-      code === 'redirect-auto-link'
-        ? { subject: 'redirect-auto-link-subject', email: 'eligible.reader@gmail.com' }
-        : code === 'registration-disabled'
-          ? { subject: 'closed-registration-subject', email: 'closed.registration@gmail.com' }
-          : code === 'shared-gis-identity'
-            ? { subject: 'shared-gis-google-subject', email: 'shared.gis.reader@gmail.com' }
-            : { subject: 'google-redirect-subject', email: 'reader@gmail.com' };
-    const idToken = await signedGoogleIdToken({
-      nonce: code === 'wrong-nonce' ? 'unmatched-nonce' : attempt.nonce,
-      ...identity,
-    });
-    return Response.json({ id_token: idToken, access_token: 'not-returned', token_type: 'Bearer' });
-  },
 });
 
 function testEnv(overrides: Partial<Env> = {}): Env {
@@ -53,6 +31,7 @@ function testEnv(overrides: Partial<Env> = {}): Env {
     AUTH_GOOGLE_REDIRECT_URI: redirectUri,
     AUTH_GOOGLE_CONSUMER_REDIRECTS: redirects,
     AUTH_GOOGLE_CLIENT_SECRET: 'test-secret',
+    BETTER_AUTH_SECRET: 'redirect-cookie-test-auth-secret',
     AUTH_CONSUMER_ORIGINS: consumerOrigin,
     AUTH_REGISTRATION_ENABLED: 'true',
     AUTH_REQUIRE_EMAIL_VERIFICATION: 'true',
@@ -63,8 +42,16 @@ function testEnv(overrides: Partial<Env> = {}): Env {
 function cookieValue(response: Response): string {
   const cookie = response.headers
     .getSetCookie()
+    .find((value) => /(?:__Secure-)?rch-reader\.oauth_state=/.test(value));
+  if (cookie === undefined) throw new Error('Missing Better Auth OAuth state cookie.');
+  return cookie.split(';', 1)[0] ?? '';
+}
+
+function gisCookieValue(response: Response): string {
+  const cookie = response.headers
+    .getSetCookie()
     .find((value) => value.startsWith(`${GOOGLE_LOGIN_BROWSER_COOKIE}=`));
-  if (cookie === undefined) throw new Error('Missing browser-binding cookie.');
+  if (cookie === undefined) throw new Error('Missing GIS browser-binding cookie.');
   return cookie.split(';', 1)[0] ?? '';
 }
 
@@ -74,25 +61,69 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await db.batch([
-    db.prepare('DELETE FROM reader_google_redirect_attempt'),
     db.prepare('DELETE FROM reader_google_login_attempt'),
     db.prepare('DELETE FROM session'),
     db.prepare('DELETE FROM account'),
     db.prepare('DELETE FROM "user"'),
   ]);
   tokenExchanges = 0;
+  activeNonce = '';
+  redeemedCodes.clear();
+  vi.stubGlobal('fetch', async (input: Request | URL | string, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url !== 'https://oauth2.googleapis.com/token') return originalFetch(input, init);
+    tokenExchanges += 1;
+    const body = init?.body;
+    const params = new URLSearchParams(
+      typeof body === 'string' ? body : body instanceof URLSearchParams ? body.toString() : '',
+    );
+    expect(params.get('grant_type')).toBe('authorization_code');
+    expect(params.get('code_verifier')).toMatch(/^[A-Za-z0-9_-]+$/);
+    const code = params.get('code');
+    if (code === null || redeemedCodes.has(code)) {
+      return Response.json({ error: 'invalid_grant' }, { status: 400 });
+    }
+    redeemedCodes.add(code);
+    if (code === 'invalid-id-token') return Response.json({ id_token: 'not-an-id-token' });
+    const identity =
+      code === 'redirect-auto-link'
+        ? { subject: 'redirect-auto-link-subject', email: 'eligible.reader@gmail.com' }
+        : code === 'registration-disabled'
+          ? { subject: 'closed-registration-subject', email: 'closed.registration@gmail.com' }
+          : code === 'shared-gis-identity'
+            ? { subject: 'shared-gis-google-subject', email: 'shared.gis.reader@gmail.com' }
+            : { subject: 'google-redirect-subject', email: 'reader@gmail.com' };
+    const idToken = await signedGoogleIdToken({
+      nonce: code === 'wrong-nonce' ? 'unmatched-nonce' : activeNonce,
+      ...identity,
+    });
+    return Response.json({
+      id_token: idToken,
+      access_token: 'must-not-be-stored',
+      refresh_token: 'must-not-be-stored',
+      token_type: 'Bearer',
+      expires_in: 3600,
+      scope: 'openid email profile',
+    });
+  });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 async function signedGoogleIdToken(input: {
   readonly nonce: string;
   readonly subject: string;
   readonly email: string;
+  readonly audience?: string;
 }): Promise<string> {
   const now = Math.floor(Date.now() / 1_000);
   return new SignJWT({ nonce: input.nonce, email: input.email, email_verified: true })
     .setProtectedHeader({ alg: 'RS256', kid: 'fixture' })
     .setIssuer('https://accounts.google.com')
-    .setAudience(clientId)
+    .setAudience(input.audience ?? clientId)
     .setSubject(input.subject)
     .setIssuedAt(now)
     .setExpirationTime(now + 300)
@@ -118,6 +149,7 @@ async function startRedirect(overrides: Partial<Env> = {}): Promise<{
     ((await response.json()) as { authorizationUrl: string }).authorizationUrl,
   );
   const state = authorization.searchParams.get('state');
+  activeNonce = authorization.searchParams.get('nonce') ?? '';
   if (state === null) throw new Error('Google redirect start omitted state.');
   return { state, binding: cookieValue(response) };
 }
@@ -167,6 +199,7 @@ describe('Google web redirect login', () => {
     expect(authorization.origin).toBe('https://accounts.google.com');
     expect(authorization.searchParams.get('code_challenge_method')).toBe('S256');
     expect(authorization.searchParams.has('returnTo')).toBe(false);
+    activeNonce = authorization.searchParams.get('nonce') ?? '';
     const state = authorization.searchParams.get('state');
     expect(state).not.toBeNull();
     const binding = cookieValue(start);
@@ -198,14 +231,76 @@ describe('Google web redirect login', () => {
     expect(me.headers.get('access-control-allow-origin')).toBe(consumerOrigin);
     expect(me.headers.get('access-control-allow-credentials')).toBe('true');
     expect(await me.json()).toMatchObject({ email: 'reader@gmail.com', realm: 'reader' });
+    expect(
+      await db.prepare('SELECT access_token, refresh_token, id_token FROM account').first(),
+    ).toMatchObject({ access_token: null, refresh_token: null, id_token: null });
     const replay = await app.request(
       `https://identity.fixture.test/v1/auth/google/callback?state=${state ?? ''}&code=fixture-code`,
       { headers: { cookie: binding } },
       testEnv(),
     );
-    expect(replay.status).toBe(400);
+    expect(replay.status).toBe(401);
     expect(replay.headers.has('location')).toBe(false);
+    expect(await db.prepare('SELECT COUNT(*) AS total FROM session').first()).toMatchObject({
+      total: 1,
+    });
   });
+
+  it('stores redirect state only in a protected host-only cookie and performs no temporary D1 writes', async () => {
+    const start = await app.request(
+      'https://identity.fixture.test/v1/auth/google/redirect',
+      {
+        method: 'POST',
+        headers: { origin: consumerOrigin, 'content-type': 'application/json' },
+        body: '{}',
+      },
+      testEnv(),
+    );
+    const setCookie = start.headers
+      .getSetCookie()
+      .find((value) => /(?:__Secure-)?rch-reader\.oauth_state=/.test(value));
+    expect(setCookie).toMatch(/HttpOnly/i);
+    expect(setCookie).toMatch(/Secure/i);
+    expect(setCookie).toMatch(/SameSite=Lax/i);
+    expect(setCookie).toMatch(/Path=\/v1\/auth\/google/i);
+    expect(setCookie).toMatch(/Max-Age=600/i);
+    expect(setCookie).not.toMatch(/Domain=/i);
+    expect(
+      await db.prepare('SELECT COUNT(*) AS total FROM reader_google_login_attempt').first(),
+    ).toMatchObject({ total: 0 });
+    expect(
+      await db
+        .prepare(
+          "SELECT COUNT(*) AS total FROM sqlite_master WHERE type = 'table' AND name = 'reader_google_redirect_attempt'",
+        )
+        .first(),
+    ).toMatchObject({ total: 0 });
+  });
+
+  it.each(['missing cookie', 'altered cookie', 'invalid state'])(
+    'rejects %s before exchanging a code',
+    async (failure) => {
+      const attempt = await startRedirect();
+      const cookie =
+        failure === 'missing cookie'
+          ? ''
+          : failure === 'altered cookie'
+            ? '__Secure-rch-reader.oauth_state=not-a-valid-cookie'
+            : attempt.binding;
+      const state = failure === 'invalid state' ? `${attempt.state}altered` : attempt.state;
+      const callback = await app.request(
+        `https://identity.fixture.test/v1/auth/google/callback?state=${state}&code=fixture-code`,
+        { headers: { cookie } },
+        testEnv(),
+      );
+      expect(callback.status).toBe(400);
+      expect(callback.headers.has('location')).toBe(false);
+      expect(tokenExchanges).toBe(0);
+      expect(await db.prepare('SELECT COUNT(*) AS total FROM session').first()).toMatchObject({
+        total: 0,
+      });
+    },
+  );
 
   it('returns a bounded cancellation outcome and binds the attempt to the initiating browser', async () => {
     const start = await app.request(
@@ -224,7 +319,7 @@ describe('Google web redirect login', () => {
     const callback = `https://identity.fixture.test/v1/auth/google/callback?state=${state}&error=access_denied`;
     const otherBrowser = await app.request(
       callback,
-      { headers: { cookie: `${GOOGLE_LOGIN_BROWSER_COOKIE}=wrong` } },
+      { headers: { cookie: ' __Secure-rch-reader.oauth_state=wrong' } },
       testEnv(),
     );
     expect(otherBrowser.status).toBe(400);
@@ -243,18 +338,26 @@ describe('Google web redirect login', () => {
         .getSetCookie()
         .some((cookie) => /(?:__Secure-)?rch-reader\.session_token=/.test(cookie)),
     ).toBe(false);
+    expect(
+      cancelled.headers.getSetCookie().some((cookie) => cookie.includes('oauth_state=;')),
+    ).toBe(true);
   });
 
   it('rejects an expired attempt before exchanging the authorization code', async () => {
     const attempt = await startRedirect();
-    await db.prepare('UPDATE reader_google_redirect_attempt SET expires_at = 0').run();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() + 601_000);
 
-    const callback = await completeRedirect(attempt);
+    const callback = await app.request(
+      `https://identity.fixture.test/v1/auth/google/callback?state=${attempt.state}&code=fixture-code`,
+      { headers: { cookie: attempt.binding } },
+      testEnv(),
+    );
 
     expect(callback.status).toBe(400);
     expect(callback.headers.has('location')).toBe(false);
     expect(tokenExchanges).toBe(0);
-    expect(await currentReaderId(attempt.binding)).toBeNull();
+    expect(await currentReaderId('')).toBeNull();
     expect(await db.prepare('SELECT COUNT(*) AS total FROM session').first()).toMatchObject({
       total: 0,
     });
@@ -270,6 +373,9 @@ describe('Google web redirect login', () => {
 
     expect(callback.status).toBe(401);
     expect(callback.headers.has('location')).toBe(false);
+    expect(callback.headers.getSetCookie().some((cookie) => cookie.includes('oauth_state=;'))).toBe(
+      true,
+    );
     expect(await currentReaderId(attempt.binding)).toBeNull();
     expect(await db.prepare('SELECT COUNT(*) AS total FROM session').first()).toMatchObject({
       total: 0,
@@ -289,7 +395,7 @@ describe('Google web redirect login', () => {
     );
     expect(gisNonceResponse.status).toBe(200);
     const gisNonce = ((await gisNonceResponse.json()) as { nonce: string }).nonce;
-    const gisCookie = cookieValue(gisNonceResponse);
+    const gisCookie = gisCookieValue(gisNonceResponse);
     const gisToken = await signedGoogleIdToken({
       nonce: gisNonce,
       subject: 'shared-gis-google-subject',

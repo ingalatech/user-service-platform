@@ -145,6 +145,7 @@ export async function completeGoogleLogin(input: {
   readonly clientId: string;
   readonly keyResolver?: JWTVerifyGetKey;
   readonly now?: number;
+  readonly expectedNonce?: string;
   readonly issueReaderSession: (
     credential: VerifiedGoogleCredential,
     headers: Headers,
@@ -159,26 +160,31 @@ export async function completeGoogleLogin(input: {
   );
   if (verification.kind !== 'success') return { kind: 'invalid-credential' };
 
-  const now = input.now ?? Date.now();
-  const [nonceDigest, browserDigest] = await Promise.all([
-    digest(verification.credential.nonce),
-    digest(input.browserBinding),
-  ]);
-  let consumed: { readonly meta: { readonly changes: number } };
-  try {
-    consumed = await input.db
-      .prepare(
-        `UPDATE reader_google_login_attempt
-         SET consumed_at = ?
-         WHERE nonce_digest = ? AND browser_digest = ? AND expires_at > ? AND consumed_at IS NULL
-         RETURNING nonce_digest`,
-      )
-      .bind(now, nonceDigest, browserDigest, now)
-      .run();
-  } catch {
-    return { kind: 'internal-error' };
+  if (input.expectedNonce !== undefined) {
+    if (verification.credential.nonce !== input.expectedNonce)
+      return { kind: 'invalid-credential' };
+  } else {
+    const now = input.now ?? Date.now();
+    const [nonceDigest, browserDigest] = await Promise.all([
+      digest(verification.credential.nonce),
+      digest(input.browserBinding),
+    ]);
+    let consumed: { readonly meta: { readonly changes: number } };
+    try {
+      consumed = await input.db
+        .prepare(
+          `UPDATE reader_google_login_attempt
+           SET consumed_at = ?
+           WHERE nonce_digest = ? AND browser_digest = ? AND expires_at > ? AND consumed_at IS NULL
+           RETURNING nonce_digest`,
+        )
+        .bind(now, nonceDigest, browserDigest, now)
+        .run();
+    } catch {
+      return { kind: 'internal-error' };
+    }
+    if (consumed.meta.changes !== 1) return { kind: 'invalid-credential' };
   }
-  if (consumed.meta.changes !== 1) return { kind: 'invalid-credential' };
 
   let session: Response;
   try {

@@ -365,21 +365,6 @@ export const readerGoogleLoginAttempt = sqliteTable(
   (table) => [index('reader_google_login_attempt_expiry_idx').on(table.expiresAt)],
 );
 
-export const readerGoogleRedirectAttempt = sqliteTable(
-  'reader_google_redirect_attempt',
-  {
-    stateDigest: text('state_digest').primaryKey(),
-    nonce: text('nonce').notNull(),
-    verifier: text('verifier').notNull(),
-    browserDigest: text('browser_digest').notNull(),
-    consumerOrigin: text('consumer_origin').notNull(),
-    completionUrl: text('completion_url').notNull(),
-    expiresAt: integer('expires_at').notNull(),
-    consumedAt: integer('consumed_at'),
-  },
-  (table) => [index('reader_google_redirect_attempt_expiry_idx').on(table.expiresAt)],
-);
-
 export const readerGoogleLinkAttempt = sqliteTable(
   'reader_google_link_attempt',
   {

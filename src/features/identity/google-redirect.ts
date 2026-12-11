@@ -1,149 +1,225 @@
-import type { D1Database } from '@cloudflare/workers-types';
+import { createAuthEndpoint } from 'better-auth/api';
+import {
+  createAuthorizationURL,
+  generateIdTokenNonce,
+  generateState,
+  parseState,
+  verifyProviderIdToken,
+} from 'better-auth/oauth2';
+import { google } from 'better-auth/social-providers';
+import type { FlattenedJWSInput, JWTHeaderParameters, JWTVerifyGetKey } from 'jose';
+import { z } from 'zod';
 
-const LIFETIME_MS = 5 * 60 * 1_000;
 const GOOGLE_AUTHORIZATION_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
-const GOOGLE_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
+const GOOGLE_SCOPES = ['openid', 'email', 'profile'];
 
-function randomValue(): string {
-  return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
-    .replaceAll('+', '-')
-    .replaceAll('/', '_')
-    .replaceAll('=', '');
-}
-
-async function sha256(value: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
-}
-
-export interface GoogleRedirectConfig {
+export interface GoogleRedirectOAuthConfig {
   readonly clientId: string;
+  readonly clientSecret: string;
   readonly redirectUri: string;
   readonly consumerRedirects: string;
+  readonly credentialKeyResolver?: JWTVerifyGetKey;
 }
 
-export interface GoogleRedirectExchangeConfig extends GoogleRedirectConfig {
-  readonly clientSecret: string;
+interface GoogleRedirectIdentity {
+  readonly subject: string;
+  readonly email: string | null;
+  readonly emailVerified: boolean;
+  readonly hostedDomain: string | null;
 }
 
-export interface GoogleRedirectAttempt {
-  readonly browserBinding: string;
-  readonly authorizationUrl: string;
-}
+export const GoogleRedirectOAuthResultSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('cancelled'), completionUrl: z.url() }).strict(),
+  z
+    .object({
+      kind: z.literal('verified-identity'),
+      completionUrl: z.url(),
+      identity: z
+        .object({
+          subject: z.string().min(1).max(255),
+          email: z.email().max(254).nullable(),
+          emailVerified: z.boolean(),
+          hostedDomain: z.string().min(1).max(253).nullable(),
+        })
+        .strict(),
+    })
+    .strict(),
+  z.object({ kind: z.literal('invalid-attempt') }).strict(),
+  z.object({ kind: z.literal('invalid-credential') }).strict(),
+]);
 
-export async function beginGoogleRedirect(input: {
-  readonly db: D1Database;
-  readonly config: GoogleRedirectConfig;
-  readonly consumerOrigin: string;
-  readonly browserBinding?: string;
-  readonly nonce?: string;
-  readonly now?: number;
-}): Promise<GoogleRedirectAttempt | null> {
-  let redirects: unknown;
+export const GoogleRedirectAuthorizationResultSchema = z
+  .object({ authorizationUrl: z.url() })
+  .strict();
+
+export function googleRedirectCompletionUrl(
+  consumerRedirects: string,
+  consumerOrigin: string,
+): string | null {
+  let parsed: unknown;
   try {
-    redirects = JSON.parse(input.config.consumerRedirects);
+    parsed = JSON.parse(consumerRedirects);
   } catch {
     return null;
   }
-  if (typeof redirects !== 'object' || redirects === null || Array.isArray(redirects)) return null;
-  const completionUrl = (redirects as Record<string, unknown>)[input.consumerOrigin];
-  if (typeof completionUrl !== 'string') return null;
-  const state = randomValue();
-  const nonce = input.nonce ?? randomValue();
-  const verifier = randomValue() + randomValue();
-  const challengeBytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
-  const challenge = btoa(String.fromCharCode(...new Uint8Array(challengeBytes)))
-    .replaceAll('+', '-')
-    .replaceAll('/', '_')
-    .replaceAll('=', '');
-  const browserBinding = input.browserBinding ?? randomValue() + randomValue();
-  const now = input.now ?? Date.now();
-  await input.db.batch([
-    input.db.prepare('DELETE FROM reader_google_redirect_attempt WHERE expires_at <= ?').bind(now),
-    input.db
-      .prepare(
-        `INSERT INTO reader_google_redirect_attempt
-       (state_digest, nonce, verifier, browser_digest, consumer_origin, completion_url, expires_at, consumed_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
-      )
-      .bind(
-        await sha256(state),
-        nonce,
-        verifier,
-        await sha256(browserBinding),
-        input.consumerOrigin,
-        completionUrl,
-        now + LIFETIME_MS,
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
+  const completionUrl = (parsed as Record<string, unknown>)[consumerOrigin];
+  return typeof completionUrl === 'string' ? completionUrl : null;
+}
+
+export function isGoogleRedirectCompletionUrlRegistered(
+  consumerRedirects: string,
+  completionUrl: string,
+): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(consumerRedirects);
+  } catch {
+    return false;
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return false;
+  return Object.values(parsed).some((registered) => registered === completionUrl);
+}
+
+export function createGoogleRedirectOAuthPlugin(config: GoogleRedirectOAuthConfig | undefined) {
+  const provider =
+    config === undefined
+      ? undefined
+      : google({
+          clientId: config.clientId,
+          clientSecret: config.clientSecret,
+        });
+  const credentialKeyResolver = config?.credentialKeyResolver;
+  const verificationProvider =
+    provider === undefined || credentialKeyResolver === undefined
+      ? provider
+      : {
+          ...provider,
+          idToken: {
+            ...provider.idToken,
+            jwks: (header: JWTHeaderParameters, token: FlattenedJWSInput) =>
+              credentialKeyResolver(header, token),
+          },
+        };
+
+  return {
+    id: 'reader-google-redirect-oauth',
+    endpoints: {
+      beginGoogleRedirectOAuth: createAuthEndpoint.serverOnly(
+        {
+          method: 'POST',
+          body: z.object({ callbackURL: z.url().max(2048) }).strict(),
+        },
+        async (ctx) => {
+          if (config === undefined || provider === undefined) {
+            return ctx.json({ kind: 'unavailable' as const }, { status: 404 });
+          }
+          if (
+            !isGoogleRedirectCompletionUrlRegistered(config.consumerRedirects, ctx.body.callbackURL)
+          ) {
+            return ctx.json({ kind: 'invalid-attempt' as const }, { status: 400 });
+          }
+
+          const nonce = generateIdTokenNonce({ requiresIdTokenNonce: true });
+          const attempt = await generateState(ctx, { idTokenNonce: nonce });
+          const authorizationUrl = await createAuthorizationURL({
+            id: 'google',
+            options: provider.options,
+            authorizationEndpoint: GOOGLE_AUTHORIZATION_ENDPOINT,
+            redirectURI: config.redirectUri,
+            state: attempt.state,
+            codeVerifier: attempt.codeVerifier,
+            scopes: GOOGLE_SCOPES,
+            nonce,
+          });
+          return ctx.json({ authorizationUrl: authorizationUrl.toString() });
+        },
       ),
-  ]);
-  const authorization = new URL(GOOGLE_AUTHORIZATION_ENDPOINT);
-  authorization.search = new URLSearchParams({
-    client_id: input.config.clientId,
-    redirect_uri: input.config.redirectUri,
-    response_type: 'code',
-    scope: 'openid email profile',
-    state,
-    nonce,
-    code_challenge: challenge,
-    code_challenge_method: 'S256',
-  }).toString();
-  return { browserBinding, authorizationUrl: authorization.toString() };
-}
+      completeGoogleRedirectOAuth: createAuthEndpoint.serverOnly(
+        {
+          method: 'POST',
+          body: z
+            .object({
+              state: z.string().min(1).max(512),
+              code: z.string().min(1).max(4096).optional(),
+              error: z.string().min(1).max(256).optional(),
+            })
+            .strict(),
+        },
+        async (ctx) => {
+          if (
+            config === undefined ||
+            provider === undefined ||
+            verificationProvider === undefined
+          ) {
+            return ctx.json({ kind: 'unavailable' as const }, { status: 404 });
+          }
 
-export async function consumeGoogleRedirect(input: {
-  readonly db: D1Database;
-  readonly state: string;
-  readonly browserBinding: string | undefined;
-  readonly now?: number;
-}): Promise<{
-  readonly nonce: string;
-  readonly verifier: string;
-  readonly consumerOrigin: string;
-  readonly completionUrl: string;
-} | null> {
-  if (input.browserBinding === undefined) return null;
-  const now = input.now ?? Date.now();
-  const digest = await sha256(input.state);
-  const browserDigest = await sha256(input.browserBinding);
-  const result = await input.db
-    .prepare(
-      `UPDATE reader_google_redirect_attempt SET consumed_at = ?
-     WHERE state_digest = ? AND browser_digest = ? AND expires_at > ? AND consumed_at IS NULL
-     RETURNING nonce, verifier, consumer_origin AS consumerOrigin, completion_url AS completionUrl`,
-    )
-    .bind(now, digest, browserDigest, now)
-    .first<{
-      nonce: string;
-      verifier: string;
-      consumerOrigin: string;
-      completionUrl: string;
-    }>();
-  return result ?? null;
-}
+          let state: Awaited<ReturnType<typeof parseState>>;
+          try {
+            state = await parseState(ctx);
+          } catch {
+            return ctx.json({ kind: 'invalid-attempt' as const }, { status: 400 });
+          }
+          if (
+            state.idTokenNonce === undefined ||
+            !isGoogleRedirectCompletionUrlRegistered(config.consumerRedirects, state.callbackURL)
+          ) {
+            return ctx.json({ kind: 'invalid-attempt' as const }, { status: 400 });
+          }
+          if (ctx.body.error !== undefined) {
+            return ctx.json({ kind: 'cancelled' as const, completionUrl: state.callbackURL });
+          }
+          if (ctx.body.code === undefined)
+            return ctx.json({ kind: 'invalid-attempt' as const }, { status: 400 });
 
-export async function exchangeGoogleAuthorizationCode(input: {
-  readonly code: string;
-  readonly verifier: string;
-  readonly config: GoogleRedirectExchangeConfig;
-  readonly fetcher?: typeof fetch;
-}): Promise<string | null> {
-  const response = await (input.fetcher ?? fetch)(GOOGLE_TOKEN_ENDPOINT, {
-    method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      code: input.code,
-      client_id: input.config.clientId,
-      client_secret: input.config.clientSecret,
-      redirect_uri: input.config.redirectUri,
-      grant_type: 'authorization_code',
-      code_verifier: input.verifier,
-    }),
-  });
-  if (!response.ok) return null;
-  const payload: unknown = await response.json().catch(() => null);
-  if (typeof payload !== 'object' || payload === null) return null;
-  const idToken = (payload as { id_token?: unknown }).id_token;
-  return typeof idToken === 'string' ? idToken : null;
+          let tokens;
+          try {
+            tokens = await provider.validateAuthorizationCode({
+              code: ctx.body.code,
+              codeVerifier: state.codeVerifier,
+              redirectURI: config.redirectUri,
+            });
+          } catch {
+            return ctx.json({ kind: 'invalid-credential' as const }, { status: 401 });
+          }
+          if (
+            typeof tokens.idToken !== 'string' ||
+            !(await verifyProviderIdToken(
+              verificationProvider,
+              tokens.idToken,
+              state.idTokenNonce,
+              ctx,
+            ))
+          ) {
+            return ctx.json({ kind: 'invalid-credential' as const }, { status: 401 });
+          }
+
+          const profile = await provider
+            .getUserInfo({
+              ...tokens,
+              expectedIdTokenNonce: state.idTokenNonce,
+            })
+            .catch(() => null);
+          if (!profile?.data.sub) {
+            return ctx.json({ kind: 'invalid-credential' as const }, { status: 401 });
+          }
+          const identity: GoogleRedirectIdentity = {
+            subject: provider.accountSubject({ profile: profile.data, tokens }),
+            email: profile.user.email ?? null,
+            emailVerified: profile.user.emailVerified,
+            hostedDomain:
+              typeof profile.data.hd === 'string' ? profile.data.hd.toLowerCase() : null,
+          };
+          return ctx.json({
+            kind: 'verified-identity' as const,
+            completionUrl: state.callbackURL,
+            identity,
+          });
+        },
+      ),
+    },
+  };
 }
 
 export type GoogleRedirectResult =

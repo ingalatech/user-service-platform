@@ -5,6 +5,8 @@ import { createAuthEndpoint, createEmailVerificationToken } from 'better-auth/ap
 import { setSessionCookie } from 'better-auth/cookies';
 import { admin } from 'better-auth/plugins/admin';
 import { jwt } from 'better-auth/plugins/jwt';
+import { createGoogleRedirectOAuthPlugin } from './google-redirect.js';
+import type { GoogleRedirectOAuthConfig } from './google-redirect.js';
 import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 import { z } from 'zod';
@@ -64,6 +66,7 @@ export interface IdentityAuthInput {
   // failure, but the provider task itself remains supervised in background.
   readonly schedule?: (task: AuthMailTask) => Promise<void>;
   readonly realm?: 'reader' | 'administrator';
+  readonly googleRedirectOAuth?: GoogleRedirectOAuthConfig;
 }
 
 export interface ReaderEmailChangeTokenClaims {
@@ -165,7 +168,10 @@ async function isLegacyAdministratorInReaderRealm(db: D1Database, email: string)
 export function createIdentityAuth(input: IdentityAuthInput) {
   return betterAuth({
     ...sharedOptions(input),
-    plugins: [googleReaderSessionPlugin(input.db, input.policy.registrationEnabled)],
+    plugins: [
+      googleReaderSessionPlugin(input.db, input.policy.registrationEnabled),
+      createGoogleRedirectOAuthPlugin(input.googleRedirectOAuth),
+    ],
   });
 }
 
@@ -632,9 +638,11 @@ function sharedOptions(input: IdentityAuthInput) {
         session_data: { attributes: { path: realm === 'reader' ? '/v1' : '/v1/admin' } },
         account_data: { attributes: { path: realm === 'reader' ? '/v1' : '/v1/admin' } },
         dont_remember: { attributes: { path: realm === 'reader' ? '/v1' : '/v1/admin' } },
+        ...(realm === 'reader' ? { oauth_state: { attributes: { path: '/v1/auth/google' } } } : {}),
       },
       defaultCookieAttributes: { httpOnly: true, sameSite: 'lax' as const },
     },
+    ...(realm === 'reader' ? { account: { storeStateStrategy: 'cookie' as const } } : {}),
     ...(realm === 'reader'
       ? {
           databaseHooks: {

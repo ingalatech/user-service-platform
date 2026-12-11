@@ -90,6 +90,7 @@ import { readEffectiveEnvironment, resolveEffectiveConfig } from '../../config/i
 import { createIdentityRuntime } from './identity-runtime.js';
 import type { IdentityRuntime } from './identity-runtime.js';
 import { resolveAuthSecret } from './secret.js';
+import type { JWTVerifyGetKey } from 'jose';
 import { createPasswordPolicyProblemDetails } from './problem.js';
 import { readEffectivePasswordPolicy } from './password-policy.js';
 import {
@@ -99,9 +100,10 @@ import {
   googleBrowserBindingCookie,
 } from './google-login.js';
 import {
-  beginGoogleRedirect,
-  consumeGoogleRedirect,
-  exchangeGoogleAuthorizationCode,
+  GoogleRedirectAuthorizationResultSchema,
+  GoogleRedirectOAuthResultSchema,
+  googleRedirectCompletionUrl,
+  isGoogleRedirectCompletionUrlRegistered,
   googleLoginResultUrl,
   type GoogleRedirectResult,
 } from './google-redirect.js';
@@ -112,9 +114,9 @@ import {
   createGoogleLinkNonce,
   googleLinkBrowserBindingCookie,
 } from './google-link.js';
-import type { JWTVerifyGetKey } from 'jose';
 import { authorizeFirstAdministratorWithServiceKey } from './service-key.js';
 import { createFirstAdministratorWithServiceKey } from './admin-first-administrator.js';
+import { z } from 'zod';
 import {
   readAdminPasswordPolicyHistory,
   readAdminPasswordPolicyResetPreview,
@@ -201,8 +203,6 @@ export interface IdentityRouterOptions {
   readonly authMailer?: AuthMailer;
   // Deterministic Google signing-key resolver for isolated behavior tests.
   readonly googleCredentialKeyResolver?: JWTVerifyGetKey;
-  // Test adapter for the OAuth token endpoint; production uses fetch.
-  readonly googleOAuthFetch?: typeof fetch;
   // Narrow scheduling-boundary seam for deterministic message-workflow tests.
   readonly administratorMessageScheduler?: (
     payload: string,
@@ -228,7 +228,11 @@ type IdentityContext = Context<{ Bindings: Env; Variables: { requestId: string }
 // token lifetime plus the documented clock tolerance.
 const CONSUMER_JWKS_CACHE_MAX_AGE_SECONDS = 300;
 
-function requestIdentityRuntime(c: IdentityContext, authMailer?: AuthMailer): IdentityRuntime {
+function requestIdentityRuntime(
+  c: IdentityContext,
+  authMailer?: AuthMailer,
+  googleCredentialKeyResolver?: JWTVerifyGetKey,
+): IdentityRuntime {
   let executionContext: { waitUntil(task: Promise<unknown>): void } | undefined;
   try {
     const workerContext = c.executionCtx;
@@ -247,6 +251,7 @@ function requestIdentityRuntime(c: IdentityContext, authMailer?: AuthMailer): Id
     requestUrl: c.req.url,
     ...(executionContext === undefined ? {} : { executionContext }),
     authMailer,
+    ...(googleCredentialKeyResolver === undefined ? {} : { googleCredentialKeyResolver }),
   });
 }
 
@@ -578,6 +583,12 @@ function guardCookieMutation(
 
 function forwardSessionCookies(c: IdentityContext, cookies: readonly string[]): void {
   for (const cookie of cookies) {
+    c.header('Set-Cookie', cookie, { append: true });
+  }
+}
+
+function forwardResponseCookies(c: IdentityContext, response: Response): void {
+  for (const cookie of response.headers.getSetCookie()) {
     c.header('Set-Cookie', cookie, { append: true });
   }
 }
@@ -1583,45 +1594,41 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
 
   router.openapi(googleRedirectStartRoute, async (c) => {
     c.header('Cache-Control', 'no-store');
-    const runtime = requestIdentityRuntime(c, override);
+    const runtime = requestIdentityRuntime(c, override, options.googleCredentialKeyResolver);
     if (!runtime.authPolicy.googleRedirect.enabled) {
       return problem(c, 404, 'not-found', 'Not Found', undefined, 'no-store');
     }
     const rejected = guardCookieMutation(c, runtime, 'no-store');
     if (rejected !== null) return rejected;
     const origin = c.req.header('origin');
-    const clientSecret = c.env.AUTH_GOOGLE_CLIENT_SECRET;
-    if (origin === undefined || !clientSecret || !c.env.AUTH_GOOGLE_REDIRECT_URI) {
+    if (
+      origin === undefined ||
+      c.env.AUTH_GOOGLE_CLIENT_SECRET === undefined ||
+      c.env.AUTH_GOOGLE_REDIRECT_URI === undefined
+    ) {
       return problem(c, 404, 'not-found', 'Not Found', undefined, 'no-store');
     }
     try {
-      const nonce = await createGoogleLoginNonce({
-        db: c.env.DB,
-        browserBinding: cookieValue(c.req.raw.headers, GOOGLE_LOGIN_BROWSER_COOKIE),
-      });
-      const attempt = await beginGoogleRedirect({
-        db: c.env.DB,
-        consumerOrigin: origin,
-        browserBinding: nonce.browserBinding,
-        nonce: nonce.value.nonce,
-        config: {
-          clientId: runtime.authPolicy.googleLogin.enabled
-            ? runtime.authPolicy.googleLogin.clientId
-            : (c.env.AUTH_GOOGLE_CLIENT_ID ?? ''),
-          redirectUri: c.env.AUTH_GOOGLE_REDIRECT_URI,
-          consumerRedirects: c.env.AUTH_GOOGLE_CONSUMER_REDIRECTS ?? '{}',
-        },
-      });
-      if (attempt === null) return problem(c, 403, 'forbidden', 'Forbidden', undefined, 'no-store');
-      c.header(
-        'Set-Cookie',
-        googleBrowserBindingCookie(
-          attempt.browserBinding,
-          new URL(c.req.url).protocol === 'https:',
-        ),
-        { append: true },
+      const completionUrl = googleRedirectCompletionUrl(
+        c.env.AUTH_GOOGLE_CONSUMER_REDIRECTS ?? '{}',
+        origin,
       );
-      return c.json({ authorizationUrl: attempt.authorizationUrl }, 200, {
+      if (completionUrl === null)
+        return problem(c, 403, 'forbidden', 'Forbidden', undefined, 'no-store');
+      const start = await runtime.authentication().api.beginGoogleRedirectOAuth({
+        body: { callbackURL: completionUrl },
+        headers: c.req.raw.headers,
+        asResponse: true,
+      });
+      forwardResponseCookies(c, start);
+      if (!start.ok) {
+        return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, 'no-store');
+      }
+      const payload: unknown = await start.json().catch(() => null);
+      const parsed = GoogleRedirectAuthorizationResultSchema.safeParse(payload);
+      if (!parsed.success)
+        return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, 'no-store');
+      return c.json({ authorizationUrl: parsed.data.authorizationUrl }, 200, {
         'Cache-Control': 'no-store',
       });
     } catch {
@@ -1632,13 +1639,13 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
   router.openapi(googleRedirectCallbackRoute, async (c) => {
     c.header('Cache-Control', 'no-store');
     c.header('Referrer-Policy', 'no-referrer');
-    const runtime = requestIdentityRuntime(c, override);
+    const runtime = requestIdentityRuntime(c, override, options.googleCredentialKeyResolver);
     if (!runtime.authPolicy.googleRedirect.enabled) {
       return problem(c, 404, 'not-found', 'Not Found', undefined, 'no-store');
     }
     if (
       c.env.AUTH_GOOGLE_REDIRECT_URI === undefined ||
-      new URL(c.env.AUTH_GOOGLE_REDIRECT_URI).origin !== new URL(c.req.url).origin
+      c.env.AUTH_GOOGLE_REDIRECT_URI !== `${new URL(c.req.url).origin}/v1/auth/google/callback`
     ) {
       return problem(c, 400, 'bad-request', 'Bad Request', undefined, 'no-store');
     }
@@ -1646,86 +1653,83 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
     if (query.iss !== undefined && query.iss !== 'https://accounts.google.com') {
       return problem(c, 400, 'bad-request', 'Bad Request', undefined, 'no-store');
     }
-    const attempt =
-      query.state === undefined
-        ? null
-        : await consumeGoogleRedirect({
-            db: c.env.DB,
-            state: query.state,
-            browserBinding: cookieValue(c.req.raw.headers, GOOGLE_LOGIN_BROWSER_COOKIE),
-          }).catch(() => null);
-    if (attempt === null)
+    if (query.state === undefined)
       return problem(c, 400, 'bad-request', 'Bad Request', undefined, 'no-store');
-    const redirectConfig = {
-      clientId: runtime.authPolicy.googleLogin.enabled
-        ? runtime.authPolicy.googleLogin.clientId
-        : (c.env.AUTH_GOOGLE_CLIENT_ID ?? ''),
-      redirectUri: c.env.AUTH_GOOGLE_REDIRECT_URI ?? '',
-      consumerRedirects: c.env.AUTH_GOOGLE_CONSUMER_REDIRECTS ?? '{}',
-      clientSecret: c.env.AUTH_GOOGLE_CLIENT_SECRET ?? '',
-    };
-    let result: GoogleRedirectResult = query.error === undefined ? 'authenticated' : 'cancelled';
-    let sessionCookies: readonly string[] = [];
-    if (query.error === undefined) {
-      if (query.code === undefined)
-        return problem(c, 400, 'bad-request', 'Bad Request', undefined, 'no-store');
-      const credential = await exchangeGoogleAuthorizationCode({
-        code: query.code,
-        verifier: attempt.verifier,
-        config: redirectConfig,
-        ...(options.googleOAuthFetch === undefined ? {} : { fetcher: options.googleOAuthFetch }),
-      }).catch(() => null);
-      if (credential === null)
-        return problem(c, 401, 'invalid-credentials', 'Unauthenticated', undefined, 'no-store');
-      const login = await completeGoogleLogin({
-        db: c.env.DB,
-        credential,
-        browserBinding: cookieValue(c.req.raw.headers, GOOGLE_LOGIN_BROWSER_COOKIE),
-        clientId: redirectConfig.clientId,
-        ...(options.googleCredentialKeyResolver === undefined
-          ? {}
-          : { keyResolver: options.googleCredentialKeyResolver }),
-        headers: c.req.raw.headers,
-        issueReaderSession: async (verified, headers) => {
-          const response = await runtime.authentication().api.issueGoogleReaderSession({
-            body: {
-              subject: verified.subject,
-              email: verified.email,
-              emailVerified: verified.emailVerified,
-              hostedDomain: verified.hostedDomain,
-            },
-            headers,
-            asResponse: true,
-          });
-          const body = (await response
-            .clone()
-            .json()
-            .catch(() => null)) as { readonly kind?: string } | null;
-          if (response.ok && body?.kind === 'verification-required' && verified.email !== null) {
-            const delivery = await runtime.authentication().api.sendVerificationEmail({
-              body: { email: verified.email },
-              headers,
-              asResponse: true,
-            });
-            if (!delivery.ok) return new Response(null, { status: 500 });
-          }
-          return response;
-        },
-      });
-      if (login.kind === 'invalid-credential')
-        return problem(c, 401, 'invalid-credentials', 'Unauthenticated', undefined, 'no-store');
-      if (login.kind === 'internal-error')
-        return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, 'no-store');
-      result = login.value.kind;
-      sessionCookies = login.cookies;
+    const completed = await runtime.authentication().api.completeGoogleRedirectOAuth({
+      query: { state: query.state },
+      body: {
+        state: query.state,
+        ...(query.code === undefined ? {} : { code: query.code }),
+        ...(query.error === undefined ? {} : { error: query.error }),
+      },
+      headers: c.req.raw.headers,
+      asResponse: true,
+    });
+    forwardResponseCookies(c, completed);
+    const payload: unknown = await completed.json().catch(() => null);
+    const parsed = GoogleRedirectOAuthResultSchema.safeParse(payload);
+    if (!completed.ok || !parsed.success) {
+      const status = completed.status === 401 ? 401 : 400;
+      return problem(
+        c,
+        status,
+        status === 401 ? 'invalid-credentials' : 'bad-request',
+        status === 401 ? 'Unauthenticated' : 'Bad Request',
+        undefined,
+        'no-store',
+      );
     }
-    const response = c.redirect(googleLoginResultUrl(attempt.completionUrl, result), 302);
-    for (const cookie of sessionCookies) response.headers.append('Set-Cookie', cookie);
-    response.headers.append(
-      'Set-Cookie',
-      `${GOOGLE_LOGIN_BROWSER_COOKIE}=; HttpOnly; SameSite=Lax; Path=/v1/auth/google; Max-Age=0${new URL(c.req.url).protocol === 'https:' ? '; Secure' : ''}`,
-    );
+    const outcome = parsed.data;
+    if (outcome.kind === 'invalid-attempt')
+      return problem(c, 400, 'bad-request', 'Bad Request', undefined, 'no-store');
+    if (outcome.kind === 'invalid-credential')
+      return problem(c, 401, 'invalid-credentials', 'Unauthenticated', undefined, 'no-store');
+    if (
+      !isGoogleRedirectCompletionUrlRegistered(
+        c.env.AUTH_GOOGLE_CONSUMER_REDIRECTS ?? '{}',
+        outcome.completionUrl,
+      )
+    ) {
+      return problem(c, 400, 'bad-request', 'Bad Request', undefined, 'no-store');
+    }
+    let result: GoogleRedirectResult = 'cancelled';
+    if (outcome.kind === 'verified-identity') {
+      const issued = await runtime.authentication().api.issueGoogleReaderSession({
+        body: outcome.identity,
+        headers: c.req.raw.headers,
+        asResponse: true,
+      });
+      const issuedPayload: unknown = await issued
+        .clone()
+        .json()
+        .catch(() => null);
+      const sessionResult = z
+        .object({
+          kind: z.enum([
+            'authenticated',
+            'verification-required',
+            'account-exists',
+            'registration-disabled',
+          ]),
+        })
+        .safeParse(issuedPayload);
+      if (!issued.ok || !sessionResult.success)
+        return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, 'no-store');
+      result = sessionResult.data.kind;
+      forwardResponseCookies(c, issued);
+      if (result === 'verification-required' && outcome.identity.email !== null) {
+        const delivery = await runtime.authentication().api.sendVerificationEmail({
+          body: { email: outcome.identity.email },
+          headers: c.req.raw.headers,
+          asResponse: true,
+        });
+        if (!delivery.ok)
+          return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, 'no-store');
+      }
+    }
+    const response = c.redirect(googleLoginResultUrl(outcome.completionUrl, result), 302);
     response.headers.set('Cache-Control', 'no-store');
+    response.headers.set('Referrer-Policy', 'no-referrer');
     return response;
   });
 
