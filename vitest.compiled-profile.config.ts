@@ -6,7 +6,7 @@ import { defineConfig } from 'vitest/config';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const d1Migrations = await readD1Migrations(join(root, 'drizzle'));
-const consumerOrigin = 'https://compiled-consumer.fixture.test';
+const consumerOrigin = 'http://localhost:4321';
 const compiledProfile = {
   ...LOCAL_PROFILE,
   AUTH_GOOGLE_ENABLED: 'false',

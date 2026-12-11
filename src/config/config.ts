@@ -34,6 +34,15 @@ export interface ResolveEffectiveConfigInput {
   readonly warningState?: Set<string>;
 }
 
+function isExplicitLoopbackHttpOrigin(origin: URL): boolean {
+  return (
+    origin.protocol === 'http:' &&
+    (origin.hostname === 'localhost' ||
+      origin.hostname === '127.0.0.1' ||
+      origin.hostname === '[::1]')
+  );
+}
+
 function readCompiledProfile(): NonSecretProfile | undefined {
   if (typeof __USER_SERVICE_COMPILED_CONFIG__ === 'undefined') {
     return undefined;
@@ -174,14 +183,17 @@ function validateProfile(config: NonSecretProfile): void {
           .map((value) => value.trim())
           .includes(origin) ||
         parsedOrigin.origin !== origin ||
-        parsedDestination.protocol !== 'https:' ||
+        (parsedDestination.protocol !== 'https:' &&
+          !(
+            isExplicitLoopbackHttpOrigin(parsedOrigin) && parsedDestination.protocol === 'http:'
+          )) ||
         parsedDestination.origin !== origin ||
         parsedDestination.username ||
         parsedDestination.password ||
         parsedDestination.hash
       ) {
         throw new Error(
-          'Configuration error: each Google completion URL must be HTTPS on its exact registered Consumer Origin.',
+          'Configuration error: each Google completion URL must be HTTPS, or explicitly registered loopback HTTP, on its exact registered Consumer Origin.',
         );
       }
     }

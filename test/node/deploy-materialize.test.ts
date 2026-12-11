@@ -190,6 +190,35 @@ describe('wrangler config materialization', () => {
     });
   });
 
+  it('preserves explicitly configured loopback HTTP completion in the materialized profile', () => {
+    const consumerOrigin = 'http://127.0.0.1:4321';
+    const materialized = buildTargetWranglerConfig({
+      ...SANDBOX_RESOLVED,
+      applicationConfig: {
+        ...SANDBOX_RESOLVED.applicationConfig,
+        AUTH_GOOGLE_REDIRECT_ENABLED: 'true',
+        AUTH_GOOGLE_CLIENT_ID: '1234567890-materialized.apps.googleusercontent.com',
+        AUTH_GOOGLE_REDIRECT_URI: 'https://identity.example.test/v1/auth/google/callback',
+        AUTH_GOOGLE_CONSUMER_REDIRECTS: JSON.stringify({
+          [consumerOrigin]: `${consumerOrigin}/auth/complete`,
+        }),
+        AUTH_CONSUMER_ORIGINS: consumerOrigin,
+      },
+    });
+    const compiled = JSON.parse(materialized.define[COMPILED_CONFIG_DEFINE_NAME]) as Record<
+      string,
+      string
+    >;
+
+    expect(compiled.AUTH_GOOGLE_CONSUMER_REDIRECTS).toBe(
+      JSON.stringify({ [consumerOrigin]: `${consumerOrigin}/auth/complete` }),
+    );
+    expect(compiled.AUTH_CONSUMER_ORIGINS).toBe(consumerOrigin);
+    expect(() => {
+      assertCompiledConfigDefineContract(materialized);
+    }).not.toThrow();
+  });
+
   it('builds promotion config from target identity without application configuration', () => {
     const promotion = buildPromotionWranglerConfig(SANDBOX_RESOLVED);
     expect(promotion).toEqual({

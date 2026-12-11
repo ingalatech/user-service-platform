@@ -7,7 +7,7 @@ import type { Env } from '../../src/env.js';
 const app = createApp();
 const db = env.DB;
 const migrations = env.TEST_MIGRATIONS as D1Migration[];
-const consumerOrigin = 'https://compiled-consumer.fixture.test';
+const consumerOrigin = 'http://localhost:4321';
 const completionUrl = `${consumerOrigin}/auth/complete`;
 const callbackUrl = 'https://compiled-identity.fixture.test/v1/auth/google/callback';
 
