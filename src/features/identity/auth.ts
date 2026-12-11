@@ -323,6 +323,7 @@ function googleReaderSessionPlugin(db: D1Database, registrationEnabled: boolean)
               email: z.email().max(254).nullable(),
               emailVerified: z.boolean(),
               hostedDomain: z.string().min(1).max(253).nullable(),
+              sessionMode: z.enum(['cookie', 'jwt']).optional(),
             })
             .strict(),
         },
@@ -509,6 +510,13 @@ function googleReaderSessionPlugin(db: D1Database, registrationEnabled: boolean)
             }
           }
           const session = await ctx.context.internalAdapter.createSession(identity.id);
+          if (ctx.body.sessionMode === 'jwt') {
+            return ctx.json({
+              kind: 'authenticated' as const,
+              sessionId: session.id,
+              userId: identity.id,
+            });
+          }
           await setSessionCookie(ctx, { session, user: identity });
           return ctx.json({ kind: 'authenticated' as const });
         },

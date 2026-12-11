@@ -62,6 +62,13 @@ import {
   GoogleLoginNonceRequestSchema,
   GoogleLoginRequestSchema,
   GoogleLoginResultSchema,
+  GoogleReaderJwtNonceSchema,
+  GoogleReaderJwtLoginRequestSchema,
+  GoogleReaderJwtLoginResultSchema,
+  ReaderJwtRefreshRequestSchema,
+  ReaderJwtRefreshResultSchema,
+  ReaderJwtLogoutRequestSchema,
+  ReaderJwtLogoutResultSchema,
   GoogleLinkNonceRequestSchema,
   GoogleLinkNonceSchema,
   GoogleLinkRequestSchema,
@@ -559,9 +566,11 @@ export const currentUserRoute = createRoute({
   operationId: 'getCurrentUser',
   summary: 'Resolve the current User',
   description:
-    'Returns the stable application-owned current-User representation for ' +
-    'the session carried by the request cookies. Anonymous or invalid ' +
-    'sessions receive the standard unauthenticated Problem Details response.',
+    'Returns the stable application-owned current-User representation for the ' +
+    'legacy Reader session cookie or an explicit Reader JWT in Authorization: Bearer. ' +
+    'When a Bearer credential is present it is authoritative: invalid or expired ' +
+    'Bearer credentials never fall back to cookies. Anonymous or invalid sessions ' +
+    'receive the standard unauthenticated Problem Details response.',
   tags: ['identity'],
   responses: {
     200: {
@@ -784,6 +793,86 @@ export const googleLoginRoute = createRoute({
       description: 'The standard Reader session cookie was established.',
     },
     ...problemResponses('Credential, nonce, authorization or session failure.'),
+  },
+});
+
+export const googleReaderJwtNonceRoute = createRoute({
+  method: 'post',
+  path: '/auth/google/session/nonce',
+  operationId: 'createGoogleReaderJwtLoginNonce',
+  summary: 'Create a one-use GIS nonce and verifier for a Reader JWT session',
+  description:
+    'Creates a short-lived Google Identity Services nonce and client-held verifier. Unlike the legacy cookie login, this contract does not set or require a browser cookie.',
+  tags: ['identity'],
+  request: {
+    body: { content: { 'application/json': { schema: GoogleLoginNonceRequestSchema } } },
+  },
+  responses: {
+    200: {
+      content: { 'application/json': { schema: GoogleReaderJwtNonceSchema } },
+      description: 'Nonce and verifier for the Google Identity Services response.',
+    },
+    ...problemResponses('Google login is disabled or the request origin is not authorized.'),
+  },
+});
+
+export const googleReaderJwtLoginRoute = createRoute({
+  method: 'post',
+  path: '/auth/google/session',
+  operationId: 'loginReaderWithGoogleJwtSession',
+  summary: 'Exchange a GIS credential for a Reader JWT session',
+  description:
+    'Validates Google and the one-use nonce/verifier, applies the existing Reader login and registration rules, and returns a short-lived Bearer JWT plus opaque renewal credential without setting a cookie.',
+  tags: ['identity'],
+  request: {
+    body: { content: { 'application/json': { schema: GoogleReaderJwtLoginRequestSchema } } },
+  },
+  responses: {
+    200: {
+      content: { 'application/json': { schema: GoogleReaderJwtLoginResultSchema } },
+      description: 'Reader JWT session credentials or a bounded registration outcome.',
+    },
+    ...problemResponses('Credential, nonce, authorization or session failure.'),
+  },
+});
+
+export const readerJwtRefreshRoute = createRoute({
+  method: 'post',
+  path: '/auth/reader-session/refresh',
+  operationId: 'refreshReaderJwtSession',
+  summary: 'Rotate a Reader session renewal credential',
+  description:
+    'Atomically consumes an opaque renewal credential and returns a replacement plus a short-lived Reader Bearer JWT. The live Reader session and access state are checked server-side.',
+  tags: ['identity'],
+  request: {
+    body: { content: { 'application/json': { schema: ReaderJwtRefreshRequestSchema } } },
+  },
+  responses: {
+    200: {
+      content: { 'application/json': { schema: ReaderJwtRefreshResultSchema } },
+      description: 'Rotated Reader JWT session credentials.',
+    },
+    ...problemResponses('Renewal credential, Reader session or Reader access state is invalid.'),
+  },
+});
+
+export const readerJwtLogoutRoute = createRoute({
+  method: 'post',
+  path: '/auth/reader-session/logout',
+  operationId: 'logoutReaderJwtSession',
+  summary: 'Revoke a Reader JWT session',
+  description:
+    'Revokes the Reader session identified by its opaque renewal credential so outstanding Bearer JWTs stop authorizing immediately. It does not sign out the separate legacy cookie session.',
+  tags: ['identity'],
+  request: {
+    body: { content: { 'application/json': { schema: ReaderJwtLogoutRequestSchema } } },
+  },
+  responses: {
+    200: {
+      content: { 'application/json': { schema: ReaderJwtLogoutResultSchema } },
+      description: 'The Reader JWT session was revoked.',
+    },
+    ...problemResponses('Renewal credential or Reader session is invalid.'),
   },
 });
 

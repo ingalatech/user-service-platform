@@ -87,6 +87,7 @@ import type { AuthMailer } from './mailer.js';
 import type { AdminAdministratorMessageRequest, AdminReaderMessageRequest } from './contract.js';
 import { AdminReaderDeletionRequestStatusSchema } from './contract.js';
 import { readEffectiveEnvironment, resolveEffectiveConfig } from '../../config/index.js';
+import { z } from 'zod';
 import { createIdentityRuntime } from './identity-runtime.js';
 import type { IdentityRuntime } from './identity-runtime.js';
 import { resolveAuthSecret } from './secret.js';
@@ -98,6 +99,11 @@ import {
   completeGoogleLogin,
   googleBrowserBindingCookie,
 } from './google-login.js';
+import {
+  issueReaderJwtCredentials,
+  revokeReaderJwtSession,
+  rotateReaderJwtCredentials,
+} from './reader-jwt.js';
 import {
   GOOGLE_LINK_BROWSER_COOKIE,
   clearGoogleLinkBrowserBindingCookie,
@@ -168,6 +174,10 @@ import {
   authConfigRoute,
   googleLoginNonceRoute,
   googleLoginRoute,
+  googleReaderJwtNonceRoute,
+  googleReaderJwtLoginRoute,
+  readerJwtRefreshRoute,
+  readerJwtLogoutRoute,
   googleLinkNonceRoute,
   googleLinkRoute,
   checkPasswordResetRoute,
@@ -216,6 +226,13 @@ type IdentityContext = Context<{ Bindings: Env; Variables: { requestId: string }
 // verification keys themselves are retained in D1 through every outstanding
 // token lifetime plus the documented clock tolerance.
 const CONSUMER_JWKS_CACHE_MAX_AGE_SECONDS = 300;
+const IssuedReaderJwtSessionSchema = z
+  .object({
+    kind: z.literal('authenticated'),
+    sessionId: z.string().min(1).max(255),
+    userId: z.string().min(1).max(255),
+  })
+  .strict();
 
 function requestIdentityRuntime(c: IdentityContext, authMailer?: AuthMailer): IdentityRuntime {
   let executionContext: { waitUntil(task: Promise<unknown>): void } | undefined;
@@ -1567,6 +1584,168 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
       { append: true },
     );
     return c.json(result.value, 200, { 'Cache-Control': 'no-store' });
+  });
+
+  router.openapi(googleReaderJwtNonceRoute, async (c) => {
+    c.header('Cache-Control', 'private, no-store');
+    const runtime = requestIdentityRuntime(c, override);
+    if (!runtime.authPolicy.googleLogin.enabled) {
+      return problem(c, 404, 'not-found', 'Not Found', undefined, 'private, no-store');
+    }
+    const rejected = guardCookieMutation(c, runtime, 'private, no-store');
+    if (rejected !== null) return rejected;
+    try {
+      const outcome = await createGoogleLoginNonce({ db: c.env.DB });
+      return c.json(
+        {
+          nonce: outcome.value.nonce,
+          loginVerifier: outcome.browserBinding,
+          expiresInSeconds: outcome.value.expiresInSeconds,
+        },
+        200,
+        { 'Cache-Control': 'private, no-store' },
+      );
+    } catch {
+      return problem(
+        c,
+        500,
+        'internal-error',
+        'Internal Server Error',
+        undefined,
+        'private, no-store',
+      );
+    }
+  });
+
+  router.openapi(googleReaderJwtLoginRoute, async (c) => {
+    const noStore = 'private, no-store';
+    c.header('Cache-Control', noStore);
+    const runtime = requestIdentityRuntime(c, override);
+    const googleLogin = runtime.authPolicy.googleLogin;
+    if (!googleLogin.enabled) {
+      return problem(c, 404, 'not-found', 'Not Found', undefined, noStore);
+    }
+    const rejected = guardCookieMutation(c, runtime, noStore);
+    if (rejected !== null) return rejected;
+
+    const issuedIdentity: {
+      value: { readonly sessionId: string; readonly userId: string } | null;
+    } = { value: null };
+    const result = await completeGoogleLogin({
+      db: c.env.DB,
+      credential: c.req.valid('json').credential,
+      browserBinding: c.req.valid('json').loginVerifier,
+      clientId: googleLogin.clientId,
+      ...(options.googleCredentialKeyResolver === undefined
+        ? {}
+        : { keyResolver: options.googleCredentialKeyResolver }),
+      headers: c.req.raw.headers,
+      issueReaderSession: async (credential, headers) => {
+        const response = await runtime.authentication().api.issueGoogleReaderSession({
+          body: {
+            subject: credential.subject,
+            email: credential.email,
+            emailVerified: credential.emailVerified,
+            hostedDomain: credential.hostedDomain,
+            sessionMode: 'jwt',
+          },
+          headers,
+          asResponse: true,
+        });
+        const payload: unknown = await response
+          .clone()
+          .json()
+          .catch(() => null);
+        const issued = IssuedReaderJwtSessionSchema.safeParse(payload);
+        if (response.ok && issued.success) {
+          issuedIdentity.value = { sessionId: issued.data.sessionId, userId: issued.data.userId };
+          return Response.json({ kind: 'authenticated' }, { status: response.status });
+        }
+        const outcome = z.object({ kind: z.string() }).loose().safeParse(payload);
+        if (
+          response.ok &&
+          outcome.success &&
+          outcome.data.kind === 'verification-required' &&
+          credential.email !== null
+        ) {
+          const delivery = await runtime.authentication().api.sendVerificationEmail({
+            body: { email: credential.email },
+            headers,
+            asResponse: true,
+          });
+          if (!delivery.ok) return new Response(null, { status: 500 });
+        }
+        return response;
+      },
+    });
+    if (result.kind === 'invalid-credential') {
+      return problem(c, 401, 'invalid-credentials', 'Unauthenticated', undefined, noStore);
+    }
+    if (result.kind === 'internal-error') {
+      return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, noStore);
+    }
+    if (result.value.kind !== 'authenticated') {
+      return c.json(result.value, 200, { 'Cache-Control': noStore });
+    }
+    if (issuedIdentity.value === null) {
+      return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, noStore);
+    }
+    try {
+      const credentials = await issueReaderJwtCredentials({
+        db: c.env.DB,
+        identity: issuedIdentity.value,
+        config: runtime.readerJwtConfig(),
+      });
+      if (credentials === null) {
+        return problem(c, 401, 'invalid-credentials', 'Unauthenticated', undefined, noStore);
+      }
+      return c.json({ kind: 'authenticated' as const, ...credentials }, 200, {
+        'Cache-Control': noStore,
+      });
+    } catch {
+      return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, noStore);
+    }
+  });
+
+  router.openapi(readerJwtRefreshRoute, async (c) => {
+    const noStore = 'private, no-store';
+    c.header('Cache-Control', noStore);
+    const runtime = requestIdentityRuntime(c, override);
+    const rejected = guardCookieMutation(c, runtime, noStore);
+    if (rejected !== null) return rejected;
+    try {
+      const credentials = await rotateReaderJwtCredentials({
+        db: c.env.DB,
+        refreshToken: c.req.valid('json').refreshToken,
+        config: runtime.readerJwtConfig(),
+      });
+      if (credentials === null) {
+        return problem(c, 401, 'invalid-credentials', 'Unauthenticated', undefined, noStore);
+      }
+      return c.json(credentials, 200, { 'Cache-Control': noStore });
+    } catch {
+      return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, noStore);
+    }
+  });
+
+  router.openapi(readerJwtLogoutRoute, async (c) => {
+    const noStore = 'private, no-store';
+    c.header('Cache-Control', noStore);
+    const runtime = requestIdentityRuntime(c, override);
+    const rejected = guardCookieMutation(c, runtime, noStore);
+    if (rejected !== null) return rejected;
+    try {
+      const revoked = await revokeReaderJwtSession({
+        db: c.env.DB,
+        refreshToken: c.req.valid('json').refreshToken,
+      });
+      if (!revoked) {
+        return problem(c, 401, 'invalid-credentials', 'Unauthenticated', undefined, noStore);
+      }
+      return c.json({ kind: 'signed-out' as const }, 200, { 'Cache-Control': noStore });
+    } catch {
+      return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, noStore);
+    }
   });
 
   router.openapi(googleLinkNonceRoute, async (c) => {

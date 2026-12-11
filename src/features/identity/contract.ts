@@ -70,6 +70,72 @@ export const GoogleLoginResultSchema = z
   ])
   .openapi('GoogleLoginResult');
 
+export const GoogleReaderJwtLoginVerifierSchema = z
+  .string()
+  .regex(/^[a-f0-9]{64}$/)
+  .openapi({ example: 'a'.repeat(64) });
+
+export const GoogleReaderJwtNonceSchema = z
+  .object({
+    nonce: z.string().min(32).max(128),
+    loginVerifier: GoogleReaderJwtLoginVerifierSchema,
+    expiresInSeconds: z.number().int().min(1).max(300),
+  })
+  .strict()
+  .openapi('GoogleReaderJwtNonce');
+
+export const GoogleReaderJwtLoginRequestSchema = z
+  .object({
+    credential: z.string().min(1).max(8192),
+    loginVerifier: GoogleReaderJwtLoginVerifierSchema,
+  })
+  .strict()
+  .openapi('GoogleReaderJwtLoginRequest');
+
+export const ReaderJwtCredentialsSchema = z
+  .object({
+    accessToken: z.string().min(1).max(4096),
+    accessTokenExpiresInSeconds: z.number().int().min(1).max(300),
+    refreshToken: GoogleReaderJwtLoginVerifierSchema,
+    refreshTokenExpiresAt: z
+      .number()
+      .int()
+      .positive()
+      .describe('Unix timestamp in seconds, bounded by the authoritative Reader session expiry.'),
+  })
+  .strict()
+  .openapi('ReaderJwtCredentials');
+
+export const GoogleReaderJwtLoginResultSchema = z
+  .discriminatedUnion('kind', [
+    z
+      .object({ kind: z.literal('authenticated') })
+      .extend(ReaderJwtCredentialsSchema.shape)
+      .strict(),
+    z.object({ kind: z.literal('verification-required') }).strict(),
+    z.object({ kind: z.literal('account-exists') }).strict(),
+    z.object({ kind: z.literal('registration-disabled') }).strict(),
+  ])
+  .openapi('GoogleReaderJwtLoginResult');
+
+export const ReaderJwtRefreshRequestSchema = z
+  .object({ refreshToken: GoogleReaderJwtLoginVerifierSchema })
+  .strict()
+  .openapi('ReaderJwtRefreshRequest');
+
+export const ReaderJwtRefreshResultSchema =
+  ReaderJwtCredentialsSchema.openapi('ReaderJwtRefreshResult');
+
+export const ReaderJwtLogoutRequestSchema = z
+  .object({ refreshToken: GoogleReaderJwtLoginVerifierSchema })
+  .strict()
+  .openapi('ReaderJwtLogoutRequest');
+
+export const ReaderJwtLogoutResultSchema = z
+  .object({ kind: z.literal('signed-out') })
+  .strict()
+  .openapi('ReaderJwtLogoutResult');
+
 export const GoogleLinkNonceRequestSchema = z.object({}).strict().openapi('GoogleLinkNonceRequest');
 
 export const GoogleLinkNonceSchema = z
