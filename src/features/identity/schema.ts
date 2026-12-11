@@ -174,6 +174,20 @@ export const account = sqliteTable('account', {
   updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull(),
 });
 
+export const googleRedirectCode = sqliteTable(
+  'google_redirect_code',
+  {
+    id: text('id').primaryKey(),
+    consumerOrigin: text('consumer_origin').notNull(),
+    verifierDigest: text('verifier_digest').notNull(),
+    codeDigest: text('code_digest').unique(),
+    sessionId: text('session_id').references(() => session.id, { onDelete: 'cascade' }),
+    expiresAt: integer('expires_at').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [index('google_redirect_code_expiry_idx').on(table.expiresAt)],
+);
+
 export const verification = sqliteTable('verification', {
   id: text('id').primaryKey(),
   identifier: text('identifier').notNull(),

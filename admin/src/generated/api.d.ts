@@ -553,6 +553,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/auth/google/redirect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Google Reader login by OAuth redirect
+         * @description Starts a browser-bound Authorization Code flow for the exact Consumer Origin; accepts no return destination.
+         */
+        post: operations["startGoogleReaderRedirectLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/google/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Complete Google Reader OAuth redirect login
+         * @description Consumes the browser-bound OAuth attempt and redirects only to its registered Consumer completion URL.
+         */
+        get: operations["completeGoogleReaderRedirectLogin"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/google/redirect/exchange": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Exchange a Google redirect code for Reader JWT credentials
+         * @description Atomically consumes the short-lived code for its registered consumer and client-held verifier, returning the same Reader JWT session contract as GIS.
+         */
+        post: operations["exchangeGoogleReaderRedirectCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/google/link/nonce": {
         parameters: {
             query?: never;
@@ -1702,6 +1762,9 @@ export interface components {
                 enabled: true;
                 clientId: string;
             };
+            googleRedirect: {
+                enabled: boolean;
+            };
         };
         AuthCapabilities: {
             registration: boolean;
@@ -1779,6 +1842,25 @@ export interface components {
         ReaderJwtLogoutRequest: {
             /** @example aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa */
             refreshToken: string;
+        };
+        GoogleRedirectStart: {
+            /** Format: uri */
+            authorizationUrl: string;
+        };
+        GoogleRedirectStartRequest: {
+            verifier: string;
+        };
+        ReaderJwtCredentials: {
+            accessToken: string;
+            accessTokenExpiresInSeconds: number;
+            /** @example aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa */
+            refreshToken: string;
+            /** @description Unix timestamp in seconds, bounded by the authoritative Reader session expiry. */
+            refreshTokenExpiresAt: number;
+        };
+        GoogleRedirectCodeExchangeRequest: {
+            code: string;
+            verifier: string;
         };
         GoogleLinkNonce: {
             nonce: string;
@@ -3642,6 +3724,108 @@ export interface operations {
                 };
             };
             /** @description Renewal credential or Reader session is invalid. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["IdentityProblemDetails"];
+                };
+            };
+        };
+    };
+    startGoogleReaderRedirectLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["GoogleRedirectStartRequest"];
+            };
+        };
+        responses: {
+            /** @description Google authorization URL. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleRedirectStart"];
+                };
+            };
+            /** @description Google redirect login is disabled or the Consumer Origin is not registered. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["IdentityProblemDetails"];
+                };
+            };
+        };
+    };
+    completeGoogleReaderRedirectLogin: {
+        parameters: {
+            query?: {
+                code?: string;
+                state?: string;
+                error?: string;
+                error_description?: string;
+                scope?: string;
+                authuser?: string;
+                prompt?: string;
+                iss?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to the registered consumer completion URL. */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid, expired, reused, or failed OAuth attempt; invalid callbacks never redirect. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["IdentityProblemDetails"];
+                };
+            };
+        };
+    };
+    exchangeGoogleReaderRedirectCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["GoogleRedirectCodeExchangeRequest"];
+            };
+        };
+        responses: {
+            /** @description Reader JWT session credentials. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderJwtCredentials"];
+                };
+            };
+            /** @description Code, verifier, consumer, or Reader session is invalid or expired. */
             default: {
                 headers: {
                     [name: string]: unknown;

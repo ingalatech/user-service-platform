@@ -40,6 +40,7 @@ export const AuthConfigSchema = z
       z.object({ enabled: z.literal(false) }).strict(),
       z.object({ enabled: z.literal(true), clientId: z.string().min(1) }).strict(),
     ]),
+    googleRedirect: z.object({ enabled: z.boolean() }).strict(),
   })
   .openapi('AuthConfig');
 
@@ -135,6 +136,23 @@ export const ReaderJwtLogoutResultSchema = z
   .object({ kind: z.literal('signed-out') })
   .strict()
   .openapi('ReaderJwtLogoutResult');
+
+export const GoogleRedirectStartSchema = z
+  .object({
+    authorizationUrl: z.url({ protocol: /^https$/ }),
+  })
+  .strict()
+  .openapi('GoogleRedirectStart');
+
+export const GoogleRedirectStartRequestSchema = z
+  .object({ verifier: z.string().regex(/^[a-f0-9]{64}$/) })
+  .strict()
+  .openapi('GoogleRedirectStartRequest');
+
+export const GoogleRedirectCodeExchangeRequestSchema = z
+  .object({ code: z.string().min(1).max(128), verifier: z.string().regex(/^[a-f0-9]{64}$/) })
+  .strict()
+  .openapi('GoogleRedirectCodeExchangeRequest');
 
 export const GoogleLinkNonceRequestSchema = z.object({}).strict().openapi('GoogleLinkNonceRequest');
 

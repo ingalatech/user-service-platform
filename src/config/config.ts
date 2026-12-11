@@ -109,6 +109,10 @@ function validateProfile(config: NonSecretProfile): void {
   parseBooleanFlag('AUTH_EMAIL_PASSWORD_ENABLED', config.AUTH_EMAIL_PASSWORD_ENABLED);
   parseBooleanFlag('AUTH_REQUIRE_EMAIL_VERIFICATION', config.AUTH_REQUIRE_EMAIL_VERIFICATION);
   const googleEnabled = parseBooleanFlag('AUTH_GOOGLE_ENABLED', config.AUTH_GOOGLE_ENABLED);
+  const googleRedirectEnabled = parseBooleanFlag(
+    'AUTH_GOOGLE_REDIRECT_ENABLED',
+    config.AUTH_GOOGLE_REDIRECT_ENABLED,
+  );
   if (
     googleEnabled &&
     !/^\d+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(config.AUTH_GOOGLE_CLIENT_ID)
@@ -116,6 +120,71 @@ function validateProfile(config: NonSecretProfile): void {
     throw new Error(
       'Configuration error: AUTH_GOOGLE_CLIENT_ID must be a Google web client ID when AUTH_GOOGLE_ENABLED is true.',
     );
+  }
+  if (googleRedirectEnabled) {
+    let mapping: unknown;
+    try {
+      mapping = JSON.parse(config.AUTH_GOOGLE_CONSUMER_REDIRECTS);
+    } catch {
+      throw new Error('Configuration error: AUTH_GOOGLE_CONSUMER_REDIRECTS must be a JSON object.');
+    }
+    const redirectUri = config.AUTH_GOOGLE_REDIRECT_URI.trim();
+    let parsedRedirectUri: URL | undefined;
+    try {
+      parsedRedirectUri = new URL(redirectUri);
+    } catch {
+      parsedRedirectUri = undefined;
+    }
+    if (
+      parsedRedirectUri?.protocol !== 'https:' ||
+      parsedRedirectUri.pathname !== '/v1/auth/google/callback' ||
+      parsedRedirectUri.search !== '' ||
+      parsedRedirectUri.hash !== '' ||
+      parsedRedirectUri.username !== '' ||
+      parsedRedirectUri.password !== '' ||
+      !/^\d+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(config.AUTH_GOOGLE_CLIENT_ID)
+    ) {
+      throw new Error(
+        'Configuration error: Google redirect OAuth requires an HTTPS redirect URI and client ID.',
+      );
+    }
+    if (
+      typeof mapping !== 'object' ||
+      mapping === null ||
+      Array.isArray(mapping) ||
+      Object.keys(mapping).length === 0
+    ) {
+      throw new Error(
+        'Configuration error: AUTH_GOOGLE_CONSUMER_REDIRECTS must register consumers.',
+      );
+    }
+    for (const [origin, destination] of Object.entries(mapping)) {
+      let parsedOrigin: URL;
+      let parsedDestination: URL;
+      try {
+        parsedOrigin = new URL(origin);
+        parsedDestination = new URL(String(destination));
+      } catch {
+        throw new Error(
+          'Configuration error: Google consumer origins and redirect URLs must be absolute URLs.',
+        );
+      }
+      if (
+        !config.AUTH_CONSUMER_ORIGINS.split(',')
+          .map((value) => value.trim())
+          .includes(origin) ||
+        parsedOrigin.origin !== origin ||
+        parsedDestination.protocol !== 'https:' ||
+        parsedDestination.origin !== origin ||
+        parsedDestination.username ||
+        parsedDestination.password ||
+        parsedDestination.hash
+      ) {
+        throw new Error(
+          'Configuration error: each Google completion URL must be HTTPS on its exact registered Consumer Origin.',
+        );
+      }
+    }
   }
   const socialProviders = config.AUTH_SOCIAL_PROVIDERS.split(',').map((provider) =>
     provider.trim(),

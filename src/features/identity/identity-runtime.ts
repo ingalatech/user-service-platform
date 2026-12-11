@@ -4,6 +4,7 @@ import {
   type EffectiveConfig,
 } from '../../config/index.js';
 import type { Env } from '../../env.js';
+import type { JWTVerifyGetKey } from 'jose';
 import {
   createAdministrationAuth,
   createIdentityAuth,
@@ -65,6 +66,7 @@ export interface IdentityRuntimeInput {
   readonly env: Env;
   readonly requestUrl: string;
   readonly authMailer?: AuthMailer;
+  readonly googleCredentialKeyResolver?: JWTVerifyGetKey;
   readonly executionContext?: { waitUntil(task: Promise<unknown>): void };
   // Adapter kept for the established `resolveSessionContext` interface. HTTP
   // handlers provide the Worker execution context instead.
@@ -366,6 +368,21 @@ export function createIdentityRuntime(input: IdentityRuntimeInput) {
           }
         : {}),
       realm,
+      ...(realm === 'reader' &&
+      policy.googleRedirect.enabled &&
+      input.env.AUTH_GOOGLE_CLIENT_SECRET !== undefined
+        ? {
+            googleRedirectOAuth: {
+              clientId: effective.config.AUTH_GOOGLE_CLIENT_ID,
+              clientSecret: input.env.AUTH_GOOGLE_CLIENT_SECRET,
+              redirectUri: effective.config.AUTH_GOOGLE_REDIRECT_URI,
+              consumerRedirects: effective.config.AUTH_GOOGLE_CONSUMER_REDIRECTS,
+              ...(input.googleCredentialKeyResolver === undefined
+                ? {}
+                : { credentialKeyResolver: input.googleCredentialKeyResolver }),
+            },
+          }
+        : {}),
     };
     authInputs.set(key, authInput);
     return authInput;

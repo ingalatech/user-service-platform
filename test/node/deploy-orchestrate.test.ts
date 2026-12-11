@@ -272,6 +272,7 @@ describe('deployment orchestration', () => {
       commit: '0123456789abcdef0123456789abcdef01234567',
       fingerprint: VERSION_MANIFEST.fingerprint,
       mailTransport: 'resend',
+      googleRedirectEnabled: false,
     });
     expect(harness.logs).toContain(
       'candidate uploaded; stable-origin smoke is deferred until promotion',
@@ -319,6 +320,7 @@ describe('deployment orchestration', () => {
       commit: '0123456789abcdef0123456789abcdef01234567',
       fingerprint: VERSION_MANIFEST.fingerprint,
       mailTransport: 'resend',
+      googleRedirectEnabled: false,
     });
     expectMaterializedConfigRemoved(processAdapter.commands);
   });

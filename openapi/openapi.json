@@ -1032,12 +1032,25 @@
                 "additionalProperties": false
               }
             ]
+          },
+          "googleRedirect": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "enabled"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
           "capabilities",
           "passwordPolicy",
-          "googleLogin"
+          "googleLogin",
+          "googleRedirect"
         ]
       },
       "AuthCapabilities": {
@@ -1372,6 +1385,83 @@
         },
         "required": [
           "refreshToken"
+        ],
+        "additionalProperties": false
+      },
+      "GoogleRedirectStart": {
+        "type": "object",
+        "properties": {
+          "authorizationUrl": {
+            "type": "string",
+            "format": "uri"
+          }
+        },
+        "required": [
+          "authorizationUrl"
+        ],
+        "additionalProperties": false
+      },
+      "GoogleRedirectStartRequest": {
+        "type": "object",
+        "properties": {
+          "verifier": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "verifier"
+        ],
+        "additionalProperties": false
+      },
+      "ReaderJwtCredentials": {
+        "type": "object",
+        "properties": {
+          "accessToken": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "accessTokenExpiresInSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300
+          },
+          "refreshToken": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "example": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "refreshTokenExpiresAt": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "description": "Unix timestamp in seconds, bounded by the authoritative Reader session expiry."
+          }
+        },
+        "required": [
+          "accessToken",
+          "accessTokenExpiresInSeconds",
+          "refreshToken",
+          "refreshTokenExpiresAt"
+        ],
+        "additionalProperties": false
+      },
+      "GoogleRedirectCodeExchangeRequest": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "verifier": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "code",
+          "verifier"
         ],
         "additionalProperties": false
       },
@@ -5297,6 +5387,187 @@
           },
           "default": {
             "description": "Renewal credential or Reader session is invalid.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/google/redirect": {
+      "post": {
+        "operationId": "startGoogleReaderRedirectLogin",
+        "summary": "Start Google Reader login by OAuth redirect",
+        "description": "Starts a browser-bound Authorization Code flow for the exact Consumer Origin; accepts no return destination.",
+        "tags": [
+          "identity"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleRedirectStartRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Google authorization URL.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleRedirectStart"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Google redirect login is disabled or the Consumer Origin is not registered.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/google/callback": {
+      "get": {
+        "operationId": "completeGoogleReaderRedirectLogin",
+        "summary": "Complete Google Reader OAuth redirect login",
+        "description": "Consumes the browser-bound OAuth attempt and redirects only to its registered Consumer completion URL.",
+        "tags": [
+          "identity"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "required": false,
+            "name": "code",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "required": false,
+            "name": "state",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "required": false,
+            "name": "error",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "required": false,
+            "name": "error_description",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "required": false,
+            "name": "scope",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 32
+            },
+            "required": false,
+            "name": "authuser",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "required": false,
+            "name": "prompt",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "required": false,
+            "name": "iss",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Redirect to the registered consumer completion URL."
+          },
+          "default": {
+            "description": "Invalid, expired, reused, or failed OAuth attempt; invalid callbacks never redirect.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/google/redirect/exchange": {
+      "post": {
+        "operationId": "exchangeGoogleReaderRedirectCode",
+        "summary": "Exchange a Google redirect code for Reader JWT credentials",
+        "description": "Atomically consumes the short-lived code for its registered consumer and client-held verifier, returning the same Reader JWT session contract as GIS.",
+        "tags": [
+          "identity"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleRedirectCodeExchangeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Reader JWT session credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReaderJwtCredentials"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Code, verifier, consumer, or Reader session is invalid or expired.",
             "content": {
               "application/problem+json": {
                 "schema": {

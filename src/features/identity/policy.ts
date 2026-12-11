@@ -18,6 +18,7 @@ export interface AuthPolicy {
   readonly socialProviders: readonly SocialProvider[];
   readonly googleLogin:
     { readonly enabled: false } | { readonly enabled: true; readonly clientId: string };
+  readonly googleRedirect: { readonly enabled: boolean };
   // Lifetime of Better Auth verification tokens, in seconds.
   readonly emailVerificationTTLSeconds: number;
   readonly passwordPolicy: PasswordPolicy;
@@ -39,6 +40,7 @@ export const DEFAULT_AUTH_POLICY: AuthPolicy = {
   requireEmailVerification: true,
   socialProviders: [],
   googleLogin: { enabled: false },
+  googleRedirect: { enabled: false },
   emailVerificationTTLSeconds: 3600,
   passwordPolicy: {
     minLength: 8,
@@ -102,6 +104,7 @@ export function resolveAuthPolicy(
     | 'AUTH_SOCIAL_PROVIDERS'
     | 'AUTH_GOOGLE_ENABLED'
     | 'AUTH_GOOGLE_CLIENT_ID'
+    | 'AUTH_GOOGLE_REDIRECT_ENABLED'
     | 'AUTH_CONSUMER_ORIGINS'
     | 'AUTH_EMAIL_VERIFICATION_TTL_SECONDS'
     | 'AUTH_PASSWORD_MIN_LENGTH'
@@ -143,6 +146,9 @@ export function resolveAuthPolicy(
     ),
     socialProviders: parseSocialProviders(env.AUTH_SOCIAL_PROVIDERS),
     googleLogin: resolveGoogleLogin(env),
+    googleRedirect: {
+      enabled: parseFlag(env.AUTH_GOOGLE_REDIRECT_ENABLED, false, 'AUTH_GOOGLE_REDIRECT_ENABLED'),
+    },
     emailVerificationTTLSeconds: parsePositiveInteger(
       env.AUTH_EMAIL_VERIFICATION_TTL_SECONDS,
       DEFAULT_AUTH_POLICY.emailVerificationTTLSeconds,

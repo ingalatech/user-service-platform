@@ -9,7 +9,7 @@ import { defineConfig } from 'vitest/config';
 // frontend sources and the production build stays gated here.
 export default defineConfig({
   test: {
-    include: ['test/**/*.test.ts'],
+    include: ['test/node/**/*.test.ts', 'test/harness/**/*.test.ts'],
     testTimeout: 120_000,
     hookTimeout: 120_000,
     globalSetup: ['test/harness/global-setup.ts'],
