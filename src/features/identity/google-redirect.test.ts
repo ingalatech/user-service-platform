@@ -330,6 +330,72 @@ describe('Google web redirect login', () => {
     expect((await redeem(consumerOrigin, attempt.verifier)).status).toBe(200);
   });
 
+  it('exchanges a real redirect code from the registered localhost origin only', async () => {
+    const localOrigin = 'http://localhost:4321';
+    const unregisteredOrigin = 'http://localhost:4322';
+    const verifier = 'd'.repeat(64);
+    const overrides: Partial<Env> = {
+      AUTH_CONSUMER_ORIGINS: `${consumerOrigin},${localOrigin}`,
+      AUTH_GOOGLE_CONSUMER_REDIRECTS: JSON.stringify({
+        [consumerOrigin]: `${consumerOrigin}/auth/complete`,
+        [localOrigin]: `${localOrigin}/auth/complete`,
+      }),
+    };
+    const start = await app.request(
+      'https://identity.fixture.test/v1/auth/google/redirect',
+      {
+        method: 'POST',
+        headers: { origin: localOrigin, 'content-type': 'application/json' },
+        body: JSON.stringify({ verifier }),
+      },
+      testEnv(overrides),
+    );
+    expect(start.status).toBe(200);
+    const authorizationUrl = new URL(
+      ((await start.json()) as { readonly authorizationUrl: string }).authorizationUrl,
+    );
+    const state = authorizationUrl.searchParams.get('state');
+    activeNonce = authorizationUrl.searchParams.get('nonce') ?? '';
+    expect(state).not.toBeNull();
+
+    const callback = await completeRedirect({
+      state: state ?? '',
+      binding: cookieValue(start),
+      overrides,
+    });
+    expect(callback.status).toBe(302);
+    const returned = new URL(callback.headers.get('location') ?? '');
+    const code = returned.searchParams.get('code');
+    expect(returned.origin + returned.pathname).toBe(`${localOrigin}/auth/complete`);
+    expect(code).toMatch(/^[a-f0-9]{64}$/);
+
+    const exchange = (origin: string) =>
+      app.request(
+        'https://identity.fixture.test/v1/auth/google/redirect/exchange',
+        {
+          method: 'POST',
+          headers: { origin, 'content-type': 'application/json' },
+          body: JSON.stringify({ code, verifier }),
+        },
+        testEnv(overrides),
+      );
+
+    const denied = await exchange(unregisteredOrigin);
+    expect(denied.status).toBe(403);
+    expect(denied.headers.get('access-control-allow-origin')).toBeNull();
+
+    const redeemed = await exchange(localOrigin);
+    expect(redeemed.status).toBe(200);
+    expect(redeemed.headers.get('access-control-allow-origin')).toBe(localOrigin);
+    expect(redeemed.headers.get('access-control-allow-credentials')).toBe('true');
+    const credentials = (await redeemed.json()) as {
+      readonly accessToken: string;
+      readonly refreshToken: string;
+    };
+    expect(credentials.accessToken).toMatch(/^eyJ/);
+    expect(credentials.refreshToken).toMatch(/^[a-f0-9]{64}$/);
+  });
+
   it('rejects an expired redirect code', async () => {
     const attempt = await startRedirect();
     const callback = await completeRedirect(attempt);

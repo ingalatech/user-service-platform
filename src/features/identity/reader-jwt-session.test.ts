@@ -89,7 +89,11 @@ async function loginReaderJwt(): Promise<{
 }
 
 function readerSessionHeaders(accessToken: string): Headers {
-  return new Headers({ origin: consumerOrigin, authorization: `Bearer ${accessToken}` });
+  return new Headers({
+    origin: consumerOrigin,
+    authorization: `Bearer ${accessToken}`,
+    'content-type': 'application/json',
+  });
 }
 
 beforeAll(async () => {
@@ -155,6 +159,88 @@ describe('Reader JWT session over GIS', () => {
     expect(me.headers.get('access-control-allow-origin')).toBe(consumerOrigin);
     expect(me.headers.get('cache-control')).toContain('no-store');
     expect(await me.json()).toMatchObject({ email: 'reader-jwt@gmail.com', realm: 'reader' });
+  });
+
+  it('reads and updates Account Details using a renewed GIS Bearer JWT without a cookie', async () => {
+    const tokens = await loginReaderJwt();
+    const refreshed = await app.request(
+      '/v1/auth/reader-session/refresh',
+      {
+        method: 'POST',
+        headers: consumerHeaders(),
+        body: JSON.stringify({ refreshToken: tokens.refreshToken }),
+      },
+      testEnv(),
+    );
+    expect(refreshed.status).toBe(200);
+    const renewed = (await refreshed.json()) as { readonly accessToken: string };
+    const headers = new Headers({
+      ...Object.fromEntries(readerSessionHeaders(renewed.accessToken)),
+      'content-type': 'application/json',
+    });
+    expect(headers.has('cookie')).toBe(false);
+
+    const me = await app.request('/v1/me', { headers }, testEnv());
+    expect(me.status).toBe(200);
+    const initial = await app.request('/v1/account-details', { headers }, testEnv());
+    expect(initial.status).toBe(200);
+    expect(await initial.json()).toEqual({
+      firstName: null,
+      lastName: null,
+      birthDate: null,
+      phone: null,
+      image: null,
+    });
+
+    const patch = await app.request(
+      '/v1/account-details',
+      {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({
+          firstName: 'Ada',
+          lastName: 'Lovelace',
+          birthDate: '1815-12-10',
+          phone: '+44 20 7946 0958',
+          image: 'https://images.example.test/ada.png',
+        }),
+      },
+      testEnv(),
+    );
+    expect(patch.status).toBe(204);
+    expect(patch.headers.getSetCookie()).toEqual([]);
+
+    const persisted = await app.request('/v1/account-details', { headers }, testEnv());
+    expect(persisted.status).toBe(200);
+    expect(await persisted.json()).toEqual({
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      birthDate: '1815-12-10',
+      phone: '+44 20 7946 0958',
+      image: 'https://images.example.test/ada.png',
+    });
+
+    const invalidPatch = await app.request(
+      '/v1/account-details',
+      {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({
+          birthDate: '1900-02-29',
+          image: 'http://images.example.test/a.png',
+        }),
+      },
+      testEnv(),
+    );
+    expect(invalidPatch.status).toBe(400);
+    const unchanged = await app.request('/v1/account-details', { headers }, testEnv());
+    expect(await unchanged.json()).toEqual({
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      birthDate: '1815-12-10',
+      phone: '+44 20 7946 0958',
+      image: 'https://images.example.test/ada.png',
+    });
   });
 
   it('rotates a renewal credential atomically and rejects replay', async () => {
@@ -302,6 +388,22 @@ describe('Reader JWT session over GIS', () => {
       testEnv(),
     );
     expect(me.status).toBe(401);
+    const details = await app.request(
+      '/v1/account-details',
+      { headers: readerSessionHeaders(tokens.accessToken) },
+      testEnv(),
+    );
+    const update = await app.request(
+      '/v1/account-details',
+      {
+        method: 'PATCH',
+        headers: readerSessionHeaders(tokens.accessToken),
+        body: JSON.stringify({ firstName: 'Revoked' }),
+      },
+      testEnv(),
+    );
+    expect(details.status).toBe(401);
+    expect(update.status).toBe(401);
   });
 
   it('rechecks Reader access state for each access and renewal request', async () => {
@@ -377,5 +479,32 @@ describe('Reader JWT session over GIS', () => {
       testEnv(),
     );
     expect(me.status).toBe(401);
+    const details = await app.request(
+      '/v1/account-details',
+      {
+        headers: {
+          origin: consumerOrigin,
+          authorization: 'Bearer not-a-jwt',
+          cookie: readerCookie,
+        },
+      },
+      testEnv(),
+    );
+    const update = await app.request(
+      '/v1/account-details',
+      {
+        method: 'PATCH',
+        headers: {
+          origin: consumerOrigin,
+          authorization: 'Bearer not-a-jwt',
+          cookie: readerCookie,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ firstName: 'Must not fall back' }),
+      },
+      testEnv(),
+    );
+    expect(details.status).toBe(401);
+    expect(update.status).toBe(401);
   });
 });

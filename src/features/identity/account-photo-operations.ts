@@ -290,11 +290,21 @@ async function boundedImageStream(
 
 async function accountSession(
   runtime: IdentityRuntime,
+  db: D1Database,
   headers: Headers,
+  allowBearer = false,
 ): Promise<PhotoSession | null> {
   try {
     const identity = await runtime.resolveSessionContext(headers);
     if (identity === null) return null;
+    if (headers.has('authorization')) {
+      if (!allowBearer) return null;
+      const user = await db
+        .prepare('SELECT image FROM "user" WHERE id = ?')
+        .bind(identity.user.id)
+        .first<{ readonly image: string | null }>();
+      return user === null ? null : { userId: identity.user.id, image: user.image };
+    }
     const result = await runtime.authentication().api.getSession({
       headers,
       query: { disableCookieCache: true },
@@ -556,7 +566,7 @@ export function createAccountPhotoOperations(input: PhotoOperationsInput) {
     contentType: string | undefined,
     contentLength: string | undefined,
   ): Promise<AccountPhotoUploadOutcome> {
-    const initialSession = await accountSession(input.runtime, headers);
+    const initialSession = await accountSession(input.runtime, input.db, headers);
     if (initialSession === null) return { kind: 'unauthenticated' };
     if (input.files === undefined) return { kind: 'service-unavailable' };
 
@@ -588,7 +598,7 @@ export function createAccountPhotoOperations(input: PhotoOperationsInput) {
     let intentCreated = false;
     let cleanupCandidateCreated = false;
     try {
-      const session = await accountSession(input.runtime, headers);
+      const session = await accountSession(input.runtime, input.db, headers);
       if (session?.userId !== initialSession.userId) {
         await prepared.stream.cancel().catch(() => undefined);
         return { kind: 'unauthenticated' };
@@ -840,7 +850,7 @@ export function createAccountPhotoOperations(input: PhotoOperationsInput) {
   }
 
   async function read(headers: Headers, photoId: string): Promise<AccountPhotoReadOutcome> {
-    const session = await accountSession(input.runtime, headers);
+    const session = await accountSession(input.runtime, input.db, headers);
     if (session === null) return { kind: 'unauthenticated' };
     const currentReference = readPhotoReference(session.image);
     if (currentReference?.photoId !== photoId) {
@@ -872,7 +882,7 @@ export function createAccountPhotoOperations(input: PhotoOperationsInput) {
     headers: Headers,
     reference: string,
   ): Promise<'available' | 'missing' | 'unauthenticated' | 'service-unavailable'> {
-    const session = await accountSession(input.runtime, headers);
+    const session = await accountSession(input.runtime, input.db, headers, true);
     if (session === null) return 'unauthenticated';
     const parsed = readPhotoReference(reference);
     if (parsed?.value !== session.image) return 'missing';
@@ -891,7 +901,7 @@ export function createAccountPhotoOperations(input: PhotoOperationsInput) {
   }
 
   async function remove(headers: Headers): Promise<AccountPhotoRemoveOutcome> {
-    const session = await accountSession(input.runtime, headers);
+    const session = await accountSession(input.runtime, input.db, headers);
     if (session === null) return { kind: 'unauthenticated' };
     if (input.files === undefined) return { kind: 'service-unavailable' };
 
@@ -903,7 +913,7 @@ export function createAccountPhotoOperations(input: PhotoOperationsInput) {
     }
     if (lock === null) return { kind: 'conflict' };
     try {
-      const current = await accountSession(input.runtime, headers);
+      const current = await accountSession(input.runtime, input.db, headers);
       if (current?.userId !== session.userId) return { kind: 'unauthenticated' };
       const currentReference = readPhotoReference(current.image);
       const photo =
@@ -1002,7 +1012,7 @@ export function createAccountPhotoOperations(input: PhotoOperationsInput) {
           'unauthenticated' | 'conflict' | 'service-unavailable' | 'photo-owner-required';
       }
   > {
-    const session = await accountSession(input.runtime, headers);
+    const session = await accountSession(input.runtime, input.db, headers, true);
     if (session === null) return { kind: 'unauthenticated' };
     const userId = targetUserId ?? session.userId;
     if (targetUserId !== undefined) {
@@ -1022,7 +1032,7 @@ export function createAccountPhotoOperations(input: PhotoOperationsInput) {
     try {
       let image: string | null;
       if (targetUserId === undefined) {
-        const current = await accountSession(input.runtime, headers);
+        const current = await accountSession(input.runtime, input.db, headers, true);
         if (current?.userId !== session.userId) return { kind: 'unauthenticated' };
         image = current.image;
       } else {

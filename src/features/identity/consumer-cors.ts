@@ -70,6 +70,7 @@ export function areRequestedHeadersAllowed(raw: string | null): boolean {
 // routes are deliberately excluded — they stay same-origin.
 export const CONSUMER_CORS_PATHS = [
   '/auth/google/redirect',
+  '/auth/google/redirect/exchange',
   '/account-details',
   '/account-photo',
   '/account-photo/*',
