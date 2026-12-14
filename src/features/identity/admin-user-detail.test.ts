@@ -67,7 +67,7 @@ async function get(
 ): Promise<Response> {
   const headers: Record<string, string> = {};
   if (init.cookie !== undefined && init.cookie !== null && init.cookie.length > 0) {
-    headers.cookie = init.cookie;
+    Object.assign(headers, credentialHeaders(init.cookie));
   }
   return app.request(path, { method: 'GET', headers }, testEnv(init.overrides), executionContext);
 }
@@ -81,7 +81,7 @@ async function postWithCookie(
 ): Promise<Response> {
   const headers: Record<string, string> = { 'content-type': 'application/json', ...requestHeaders };
   if (cookie !== null && cookie.length > 0) {
-    headers.cookie = cookie;
+    Object.assign(headers, credentialHeaders(cookie));
   }
   return app.request(
     path,
@@ -98,7 +98,7 @@ async function putWithCookie(
 ): Promise<Response> {
   return app.request(
     path,
-    { method: 'PUT', headers: { cookie, ...headers } },
+    { method: 'PUT', headers: { ...credentialHeaders(cookie), ...headers } },
     testEnv(),
     executionContext,
   );
@@ -111,7 +111,7 @@ async function patchWithCookie(
   overrides: Partial<Env> = {},
 ): Promise<Response> {
   const headers: Record<string, string> = { 'content-type': 'application/json' };
-  if (cookie !== null && cookie.length > 0) headers.cookie = cookie;
+  if (cookie !== null && cookie.length > 0) Object.assign(headers, credentialHeaders(cookie));
   return app.request(
     path,
     { method: 'PATCH', headers, body: JSON.stringify(body) },
@@ -120,13 +120,20 @@ async function patchWithCookie(
   );
 }
 
-function sessionCookieFrom(res: Response): string | null {
-  const setCookie = res.headers.get('set-cookie');
-  if (setCookie === null) {
-    return null;
-  }
-  const pair = setCookie.split(';')[0];
-  return pair === undefined || pair.length === 0 ? null : pair.trim();
+function credentialHeaders(credential: string): Record<string, string> {
+  return /^[\w-]+\.[\w-]+\.[\w-]+$/.test(credential)
+    ? { authorization: `Bearer ${credential}` }
+    : { cookie: credential };
+}
+
+async function readerAccessTokenFrom(res: Response): Promise<string | null> {
+  const payload = (await res
+    .clone()
+    .json()
+    .catch(() => null)) as {
+    readonly accessToken?: string;
+  } | null;
+  return payload?.accessToken ?? null;
 }
 
 function tokenFromLastVerificationMessage(): string {
@@ -196,17 +203,17 @@ async function verifiedRegularCookie(
   email = 'ordinary@example.com',
 ): Promise<{ cookie: string; userId: string }> {
   await registerVerifiedUser('Ordinary User', email);
-  const loginRes = await post('/v1/auth/login', {
+  const loginRes = await post('/v1/auth/reader-session/login', {
     email,
     password: 'Correct-horse-41',
   });
   expect(loginRes.status).toBe(200);
-  const cookie = sessionCookieFrom(loginRes);
-  expect(cookie).not.toBeNull();
-  if (cookie === null) {
-    throw new Error('Expected a session cookie for the verified regular User.');
+  const accessToken = await readerAccessTokenFrom(loginRes);
+  expect(accessToken).not.toBeNull();
+  if (accessToken === null) {
+    throw new Error('Expected a Reader access token for the verified User.');
   }
-  return { cookie, userId: await userIdForCookie(cookie) };
+  return { cookie: accessToken, userId: await userIdForCookie(accessToken) };
 }
 
 async function registerUnverifiedReader(

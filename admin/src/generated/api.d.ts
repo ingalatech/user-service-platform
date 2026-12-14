@@ -213,26 +213,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/auth/login": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Establish an email/password session
-         * @description Authenticates an email/password identity. While the deployment policy requires verified email, unverified accounts receive a machine-readable verification-required failure instead of a session.
-         */
-        post: operations["loginIdentity"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/auth/reader-session/login": {
         parameters: {
             query?: never;
@@ -373,26 +353,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/auth/sign-out": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Invalidate the current session
-         * @description Invalidates the session carried by the request cookies. Subsequent authenticated-only requests with that session no longer resolve a User.
-         */
-        post: operations["signOutIdentity"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/auth/reader-state": {
         parameters: {
             query?: never;
@@ -447,46 +407,6 @@ export interface paths {
         get: operations["getAuthConfig"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/auth/google/nonce": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Create a browser-bound one-time nonce for Google login
-         * @description Creates a short-lived nonce for a Google Identity Services callback and binds it to an HttpOnly browser cookie. The button and One Tap use this same operation.
-         */
-        post: operations["createGoogleLoginNonce"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/auth/google/login": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Sign in or register a Reader with a Google Identity Services credential
-         * @description Validates a Google ID token and its browser-bound one-use nonce. An eligible linked Reader signs in by Google sub. An eligible existing Reader may be auto-linked only when its local email is verified and Google verifies an authoritative Gmail or Workspace mailbox. Otherwise, a new Reader may be created only when public registration is enabled and Google verified the email. Non-authoritative mailboxes require local verification before access.
-         */
-        post: operations["loginReaderWithGoogle"];
         delete?: never;
         options?: never;
         head?: never;
@@ -567,26 +487,6 @@ export interface paths {
          * @description Revokes the Reader session identified by its opaque renewal credential so outstanding Bearer JWTs stop authorizing immediately. It does not sign out the separate legacy cookie session.
          */
         post: operations["logoutReaderJwtSession"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/auth/google/redirect": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Start Google Reader login by OAuth redirect
-         * @description Starts a browser-bound Authorization Code flow for the exact Consumer Origin; accepts no return destination.
-         */
-        post: operations["startGoogleReaderRedirectLogin"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1637,16 +1537,13 @@ export interface components {
             /** @example Correct-horse-41 */
             password: string;
         };
-        LoginResult: {
-            /** @example abc123 */
-            id: string;
-            /**
-             * Format: email
-             * @example ada@example.com
-             */
-            email: string;
-            /** @example true */
-            emailVerified: boolean;
+        ReaderJwtCredentials: {
+            accessToken: string;
+            accessTokenExpiresInSeconds: number;
+            /** @example aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa */
+            refreshToken: string;
+            /** @description Unix timestamp in seconds, bounded by the authoritative Reader session expiry. */
+            refreshTokenExpiresAt: number;
         };
         LoginRequest: {
             /**
@@ -1656,14 +1553,6 @@ export interface components {
             email: string;
             /** @example Correct-horse-41 */
             password: string;
-        };
-        ReaderJwtCredentials: {
-            accessToken: string;
-            accessTokenExpiresInSeconds: number;
-            /** @example aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa */
-            refreshToken: string;
-            /** @description Unix timestamp in seconds, bounded by the authoritative Reader session expiry. */
-            refreshTokenExpiresAt: number;
         };
         VerifyEmailResult: {
             /**
@@ -1741,13 +1630,6 @@ export interface components {
              */
             realm: "reader";
         };
-        SignOutResult: {
-            /**
-             * @example ok
-             * @enum {string}
-             */
-            status: "ok";
-        };
         ReaderState: {
             /**
              * @description Short-lived signed presentation-only Reader State.
@@ -1820,33 +1702,13 @@ export interface components {
             emailVerification: boolean;
             passwordReset: boolean;
         };
-        GoogleLoginNonce: {
-            nonce: string;
-            expiresInSeconds: number;
-        };
-        GoogleLoginNonceRequest: Record<string, never>;
-        GoogleLoginResult: {
-            /** @enum {string} */
-            kind: "authenticated";
-        } | {
-            /** @enum {string} */
-            kind: "verification-required";
-        } | {
-            /** @enum {string} */
-            kind: "account-exists";
-        } | {
-            /** @enum {string} */
-            kind: "registration-disabled";
-        };
-        GoogleLoginRequest: {
-            credential: string;
-        };
         GoogleReaderJwtNonce: {
             nonce: string;
             /** @example aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa */
             loginVerifier: string;
             expiresInSeconds: number;
         };
+        GoogleLoginNonceRequest: Record<string, never>;
         GoogleReaderJwtLoginResult: {
             /** @enum {string} */
             kind: "authenticated";
@@ -1891,10 +1753,6 @@ export interface components {
             /** @example aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa */
             refreshToken: string;
         };
-        GoogleRedirectStart: {
-            /** Format: uri */
-            authorizationUrl: string;
-        };
         GoogleRedirectStartRequest: {
             verifier: string;
         };
@@ -1904,6 +1762,7 @@ export interface components {
         };
         GoogleLinkNonce: {
             nonce: string;
+            linkVerifier: string;
             expiresInSeconds: number;
         };
         GoogleLinkNonceRequest: Record<string, never>;
@@ -1916,6 +1775,7 @@ export interface components {
         };
         GoogleLinkRequest: {
             credential: string;
+            linkVerifier: string;
         };
         AdminEffectivePasswordPolicy: {
             policy: components["schemas"]["PasswordPolicy"];
@@ -1975,6 +1835,24 @@ export interface components {
             realm: "administrator";
             /** @example admin */
             role: string;
+        };
+        LoginResult: {
+            /** @example abc123 */
+            id: string;
+            /**
+             * Format: email
+             * @example ada@example.com
+             */
+            email: string;
+            /** @example true */
+            emailVerified: boolean;
+        };
+        SignOutResult: {
+            /**
+             * @example ok
+             * @enum {string}
+             */
+            status: "ok";
         };
         AdminUserList: {
             /** @description Ascending email order. */
@@ -3206,39 +3084,6 @@ export interface operations {
             };
         };
     };
-    loginIdentity: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["LoginRequest"];
-            };
-        };
-        responses: {
-            /** @description Authenticated. The session travels in the Set-Cookie header. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LoginResult"];
-                };
-            };
-            /** @description Authentication failure as RFC 9457 Problem Details. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["IdentityProblemDetails"];
-                };
-            };
-        };
-    };
     loginReaderWithPasswordJwtSession: {
         parameters: {
             query?: never;
@@ -3493,35 +3338,6 @@ export interface operations {
             };
         };
     };
-    signOutIdentity: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The session was invalidated. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SignOutResult"];
-                };
-            };
-            /** @description Sign-out failure as RFC 9457 Problem Details. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["IdentityProblemDetails"];
-                };
-            };
-        };
-    };
     issueReaderState: {
         parameters: {
             query?: never;
@@ -3599,72 +3415,6 @@ export interface operations {
                 };
             };
             /** @description Configuration failure as RFC 9457 Problem Details. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["IdentityProblemDetails"];
-                };
-            };
-        };
-    };
-    createGoogleLoginNonce: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["GoogleLoginNonceRequest"];
-            };
-        };
-        responses: {
-            /** @description The nonce to pass to Google Identity Services. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GoogleLoginNonce"];
-                };
-            };
-            /** @description Google login is disabled or the request origin is not authorized. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["IdentityProblemDetails"];
-                };
-            };
-        };
-    };
-    loginReaderWithGoogle: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["GoogleLoginRequest"];
-            };
-        };
-        responses: {
-            /** @description The standard Reader session cookie was established. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GoogleLoginResult"];
-                };
-            };
-            /** @description Credential, nonce, authorization or session failure. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3797,39 +3547,6 @@ export interface operations {
                 };
             };
             /** @description Renewal credential or Reader session is invalid. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["IdentityProblemDetails"];
-                };
-            };
-        };
-    };
-    startGoogleReaderRedirectLogin: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["GoogleRedirectStartRequest"];
-            };
-        };
-        responses: {
-            /** @description Google authorization URL. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GoogleRedirectStart"];
-                };
-            };
-            /** @description Google redirect login is disabled or the Consumer Origin is not registered. */
             default: {
                 headers: {
                     [name: string]: unknown;

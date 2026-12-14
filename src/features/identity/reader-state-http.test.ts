@@ -31,6 +31,7 @@ function testEnv(overrides: Partial<Env> = {}): Env {
 
 const mailer = new InMemoryAuthMailer();
 const app = createApp({ authMailer: mailer });
+const refreshTokens = new Map<string, string>();
 
 async function post(
   path: string,
@@ -42,7 +43,7 @@ async function post(
     ...(init.headers ?? {}),
   };
   if (init.cookie !== undefined && init.cookie !== null && init.cookie.length > 0) {
-    headers.cookie = init.cookie;
+    headers.authorization = `Bearer ${init.cookie}`;
   }
   return app.request(
     path,
@@ -57,18 +58,9 @@ async function get(
 ): Promise<Response> {
   const headers: Record<string, string> = { ...(init.headers ?? {}) };
   if (init.cookie !== undefined && init.cookie !== null && init.cookie.length > 0) {
-    headers.cookie = init.cookie;
+    headers.authorization = `Bearer ${init.cookie}`;
   }
   return app.request(path, { method: 'GET', headers }, testEnv(init.overrides));
-}
-
-function sessionCookieFrom(res: Response): string | null {
-  const setCookie = res.headers.get('set-cookie');
-  if (setCookie === null) {
-    return null;
-  }
-  const pair = setCookie.split(';')[0];
-  return pair === undefined || pair.length === 0 ? null : pair.trim();
 }
 
 async function tokenFromLastMessage(): Promise<string> {
@@ -105,13 +97,24 @@ async function registerVerifyLogin(email: string): Promise<string> {
     password: 'Correct-horse-41',
   });
   await post('/v1/auth/verify-email', { token: await tokenFromLastMessage() });
-  const loginRes = await post('/v1/auth/login', { email, password: 'Correct-horse-41' });
+  const loginRes = await post('/v1/auth/reader-session/login', {
+    email,
+    password: 'Correct-horse-41',
+  });
   expect(loginRes.status).toBe(200);
-  const cookie = sessionCookieFrom(loginRes);
-  if (cookie === null) {
-    throw new Error('Expected a session cookie from login.');
-  }
-  return cookie;
+  const credentials = (await loginRes.json()) as {
+    readonly accessToken: string;
+    readonly refreshToken: string;
+  };
+  expect(credentials.accessToken.length).toBeGreaterThan(0);
+  refreshTokens.set(credentials.accessToken, credentials.refreshToken);
+  return credentials.accessToken;
+}
+
+async function logoutReader(accessToken: string): Promise<Response> {
+  const refreshToken = refreshTokens.get(accessToken);
+  if (refreshToken === undefined) throw new Error('Expected a Reader renewal credential.');
+  return post('/v1/auth/reader-session/logout', { refreshToken });
 }
 
 interface ReaderStateSuccess {
@@ -120,7 +123,7 @@ interface ReaderStateSuccess {
 }
 
 async function issueReaderState(
-  cookie: string | null,
+  accessToken: string | null,
   extra?: {
     headers?: Record<string, string>;
     overrides?: Partial<Env>;
@@ -129,7 +132,13 @@ async function issueReaderState(
   return post(
     '/v1/auth/reader-state',
     {},
-    { cookie, headers: extra?.headers, overrides: extra?.overrides },
+    {
+      headers: {
+        ...(extra?.headers ?? {}),
+        ...(accessToken === null ? {} : { authorization: `Bearer ${accessToken}` }),
+      },
+      overrides: extra?.overrides,
+    },
   );
 }
 
@@ -352,7 +361,7 @@ describe('POST /v1/auth/reader-state tracer bullet', () => {
     expect(typeof second.readerState).toBe('string');
     expect(second.expiresAt).toBeGreaterThanOrEqual(first.expiresAt);
 
-    const signOutRes = await post('/v1/auth/sign-out', {}, { cookie });
+    const signOutRes = await logoutReader(cookie);
     expect(signOutRes.status).toBe(200);
 
     const denied = await issueReaderState(cookie);
@@ -393,12 +402,12 @@ describe('POST /v1/auth/reader-state tracer bullet', () => {
       email: 'unverified@example.com',
       password: 'Correct-horse-41',
     });
-    const blocked = await post('/v1/auth/login', {
+    const blocked = await post('/v1/auth/reader-session/login', {
       email: 'unverified@example.com',
       password: 'Correct-horse-41',
     });
     expect(blocked.status).toBe(403);
-    expect(sessionCookieFrom(blocked)).toBeNull();
+    expect(blocked.headers.getSetCookie()).toEqual([]);
   });
 
   it('rejects wrong issuer, audience, signature, algorithm and expiration', async () => {
@@ -662,7 +671,7 @@ describe('Reader State origin protection', () => {
     expect((await get('/v1/admin/me', { headers: authorization })).status).toBe(401);
     expect((await issueReaderState(null, { headers: authorization })).status).toBe(401);
 
-    const signOutRes = await post('/v1/auth/sign-out', {}, { cookie });
+    const signOutRes = await logoutReader(cookie);
     expect(signOutRes.status).toBe(200);
     expect((await get('/v1/me', { cookie })).status).toBe(401);
   });

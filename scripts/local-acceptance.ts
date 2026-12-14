@@ -419,14 +419,14 @@ async function readJson(res: Response): Promise<unknown> {
   }
 }
 
-function cookieHeader(res: Response): string | undefined {
-  const getter = res.headers.getSetCookie;
-  if (typeof getter !== 'function') {
-    return undefined;
-  }
-  const cookies = getter.call(res.headers);
-  const pairs = cookies.map((cookie) => cookie.split(';')[0] ?? '').filter((part) => part !== '');
-  return pairs.length > 0 ? pairs.join('; ') : undefined;
+function readerCredentials(
+  payload: unknown,
+): { readonly accessToken: string; readonly refreshToken: string } | undefined {
+  const accessToken = stringField(payload, 'accessToken');
+  const refreshToken = stringField(payload, 'refreshToken');
+  return accessToken === undefined || refreshToken === undefined
+    ? undefined
+    : { accessToken, refreshToken };
 }
 
 function fail(label: string, status: number, detail: string): never {
@@ -449,11 +449,11 @@ async function main(): Promise<void> {
     label: string,
     path: string,
     init: RequestInit = {},
-    cookie?: string,
+    accessToken?: string,
   ): Promise<{ readonly res: Response; readonly payload: unknown }> => {
     const headers = new Headers(init.headers);
-    if (cookie !== undefined) {
-      headers.set('cookie', cookie);
+    if (accessToken !== undefined) {
+      headers.set('authorization', `Bearer ${accessToken}`);
     }
     const res = await fetch(`${base}${path}`, { ...init, headers });
     const payload = await readJson(res);
@@ -498,7 +498,7 @@ async function main(): Promise<void> {
     }
 
     // Verification gate while the policy requires verified email.
-    const gated = await request('login-unverified', '/v1/auth/login', {
+    const gated = await request('login-unverified', '/v1/auth/reader-session/login', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ email: config.email, password: config.password }),
@@ -525,7 +525,7 @@ async function main(): Promise<void> {
     }
 
     // Sign in after verification and resolve the application-owned identity.
-    const login = await request('login-verified', '/v1/auth/login', {
+    const login = await request('login-verified', '/v1/auth/reader-session/login', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ email: config.email, password: config.password }),
@@ -533,11 +533,11 @@ async function main(): Promise<void> {
     if (login.res.status !== 200) {
       fail('login-verified', login.res.status, 'expected 200 after verification');
     }
-    const session = cookieHeader(login.res);
-    if (session === undefined) {
-      fail('login-verified', login.res.status, 'expected a session cookie after verification');
+    const credentials = readerCredentials(login.payload);
+    if (credentials === undefined) {
+      fail('login-verified', login.res.status, 'expected Reader credentials after verification');
     }
-    const me = await request('me-authenticated', '/v1/me', {}, session);
+    const me = await request('me-authenticated', '/v1/me', {}, credentials.accessToken);
     if (me.res.status !== 200) {
       fail('me-authenticated', me.res.status, 'expected 200 for the verified session');
     }
@@ -549,11 +549,15 @@ async function main(): Promise<void> {
     }
 
     // Sign-out invalidates the current session.
-    const signOut = await request('sign-out', '/v1/auth/sign-out', { method: 'POST' }, session);
+    const signOut = await request('sign-out', '/v1/auth/reader-session/logout', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ refreshToken: credentials.refreshToken }),
+    });
     if (signOut.res.status !== 200) {
       fail('sign-out', signOut.res.status, 'expected 200 on sign-out');
     }
-    const afterSignOut = await request('me-after-sign-out', '/v1/me', {}, session);
+    const afterSignOut = await request('me-after-sign-out', '/v1/me', {}, credentials.accessToken);
     if (afterSignOut.res.status !== 401) {
       fail(
         'me-after-sign-out',
@@ -603,7 +607,7 @@ async function main(): Promise<void> {
     }
 
     // Old password rejected, new password establishes a session.
-    const oldLogin = await request('login-old-rejected', '/v1/auth/login', {
+    const oldLogin = await request('login-old-rejected', '/v1/auth/reader-session/login', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ email: config.email, password: config.password }),
@@ -611,7 +615,7 @@ async function main(): Promise<void> {
     if (oldLogin.res.status !== 401 || problemCode(oldLogin.payload) !== 'invalid-credentials') {
       fail('login-old-rejected', oldLogin.res.status, 'expected 401 invalid-credentials');
     }
-    const newLogin = await request('login-new', '/v1/auth/login', {
+    const newLogin = await request('login-new', '/v1/auth/reader-session/login', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ email: config.email, password: config.newPassword }),
@@ -619,11 +623,22 @@ async function main(): Promise<void> {
     if (newLogin.res.status !== 200) {
       fail('login-new', newLogin.res.status, 'expected 200 with the new password');
     }
+    const newCredentials = readerCredentials(newLogin.payload);
+    if (newCredentials === undefined) {
+      fail('login-new', newLogin.res.status, 'expected Reader credentials with the new password');
+    }
+    const newMe = await request(
+      'me-after-password-reset',
+      '/v1/me',
+      {},
+      newCredentials.accessToken,
+    );
     if (
-      !isExpectedIdentity(newLogin.payload, config.email) ||
-      booleanField(newLogin.payload, 'emailVerified') !== true
+      newMe.res.status !== 200 ||
+      !isExpectedIdentity(newMe.payload, config.email) ||
+      booleanField(newMe.payload, 'emailVerified') !== true
     ) {
-      fail('login-new', newLogin.res.status, 'expected the verified application-owned identity');
+      fail('login-new', newMe.res.status, 'expected /v1/me to confirm the verified identity');
     }
 
     // The removed anonymous bootstrap stays absent from local releases.

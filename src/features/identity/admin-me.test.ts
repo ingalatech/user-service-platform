@@ -50,7 +50,7 @@ async function get(
 ): Promise<Response> {
   const headers: Record<string, string> = {};
   if (init.cookie !== undefined && init.cookie !== null && init.cookie.length > 0) {
-    headers.cookie = init.cookie;
+    Object.assign(headers, credentialHeaders(init.cookie));
   }
   return app.request(path, { method: 'GET', headers }, testEnv(init.overrides));
 }
@@ -63,7 +63,7 @@ async function postWithCookie(
 ): Promise<Response> {
   const headers: Record<string, string> = { 'content-type': 'application/json' };
   if (cookie !== null && cookie.length > 0) {
-    headers.cookie = cookie;
+    Object.assign(headers, credentialHeaders(cookie));
   }
   return app.request(
     path,
@@ -72,13 +72,20 @@ async function postWithCookie(
   );
 }
 
-function sessionCookieFrom(res: Response): string | null {
-  const setCookie = res.headers.get('set-cookie');
-  if (setCookie === null) {
-    return null;
-  }
-  const pair = setCookie.split(';')[0];
-  return pair === undefined || pair.length === 0 ? null : pair.trim();
+function credentialHeaders(credential: string): Record<string, string> {
+  return /^[\w-]+\.[\w-]+\.[\w-]+$/.test(credential)
+    ? { authorization: `Bearer ${credential}` }
+    : { cookie: credential };
+}
+
+async function readerAccessTokenFrom(res: Response): Promise<string | null> {
+  const payload = (await res
+    .clone()
+    .json()
+    .catch(() => null)) as {
+    readonly accessToken?: string;
+  } | null;
+  return payload?.accessToken ?? null;
 }
 
 function tokenFromLastVerificationMessage(): string {
@@ -128,17 +135,17 @@ async function verifiedRegularCookie(): Promise<string> {
   });
   expect(registerRes.status).toBe(201);
   await verifyEmailAddress('ordinary@example.com');
-  const loginRes = await post('/v1/auth/login', {
+  const loginRes = await post('/v1/auth/reader-session/login', {
     email: 'ordinary@example.com',
     password: 'Correct-horse-41',
   });
   expect(loginRes.status).toBe(200);
-  const cookie = sessionCookieFrom(loginRes);
-  expect(cookie).not.toBeNull();
-  if (cookie === null) {
-    throw new Error('Expected a session cookie for the verified regular User.');
+  const accessToken = await readerAccessTokenFrom(loginRes);
+  expect(accessToken).not.toBeNull();
+  if (accessToken === null) {
+    throw new Error('Expected a Reader access token for the verified User.');
   }
-  return cookie;
+  return accessToken;
 }
 
 beforeAll(async () => {

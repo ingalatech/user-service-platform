@@ -24,6 +24,15 @@ function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`Administration browser assertion: ${message}`);
 }
 
+async function readerAccessToken(response: Response): Promise<string> {
+  const payload = (await response.clone().json()) as { readonly accessToken?: unknown };
+  assert(
+    typeof payload.accessToken === 'string' && payload.accessToken.length > 0,
+    'Reader login returns an access token',
+  );
+  return payload.accessToken;
+}
+
 async function waitForLocatorCount(page: Page, selector: string, expected: number): Promise<void> {
   for (let attempt = 0; attempt < 100; attempt++) {
     if ((await page.locator(selector).count()) === expected) return;
@@ -963,18 +972,20 @@ export async function runAdminBrowserTest(): Promise<void> {
     // Actual verify-email transitions are covered by Workers-runtime tests.
     await sql(`UPDATE "admin_user" SET email_verified = 1 WHERE email = '${admin}'`);
     await sql(`UPDATE "user" SET email_verified = 1 WHERE email = '${regular}'`);
-    const readerSessionLogin = await http('/v1/auth/login', {
+    const readerSessionLogin = await http('/v1/auth/reader-session/login', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ email: regular, password }),
     });
     assert(readerSessionLogin.status === 200, 'Reader session fixture created through public HTTP');
-    const readerCookie = readerSessionLogin.headers.get('set-cookie')?.split(';')[0];
-    assert(readerCookie !== undefined && readerCookie.length > 0, 'Reader session cookie captured');
-    const readerSession = await http('/v1/me', { headers: { cookie: readerCookie } });
+    const readerBearer = await readerAccessToken(readerSessionLogin);
+    const readerSession = await http('/v1/me', {
+      headers: { authorization: `Bearer ${readerBearer}` },
+    });
     assert(readerSession.status === 200, 'Reader session is valid before social unlink');
     await readerSession.arrayBuffer();
     phase = 'assets';
+    console.info('Administration browser phase: assets');
     for (const path of ['/admin', '/admin/', '/admin/login', '/admin/denegado']) {
       const response = await http(path);
       assert(
@@ -1031,9 +1042,11 @@ export async function runAdminBrowserTest(): Promise<void> {
     diagnosticPage = page;
     page.on('pageerror', () => {
       phase = 'frontend runtime error';
+      console.info('Administration browser phase: frontend runtime error');
     });
     page.setDefaultTimeout(15_000);
     phase = 'administrator login';
+    console.info('Administration browser phase: administrator login');
     await page.goto(`${base}/admin/unknown-route`);
     await visible(page, 'Administración');
     await page.keyboard.press('Tab');
@@ -1051,6 +1064,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page.getByText(admin, { exact: true }).first().waitFor();
     await page.getByText('Correo verificado', { exact: true }).waitFor();
     phase = 'password policy cached refetch failure and retry';
+    console.info('Administration browser phase: password policy cached refetch failure and retry');
     let passwordPolicyReads = 0;
     let passwordPolicyHistoryReads = 0;
     const historyReadCount = () => passwordPolicyHistoryReads;
@@ -1141,6 +1155,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
     await page.setViewportSize({ width: 1280, height: 800 });
     phase = 'password policy edit and revision conflict';
+    console.info('Administration browser phase: password policy edit and revision conflict');
     await page.getByRole('button', { name: 'Editar reglas Reader', exact: true }).click();
     await page.getByRole('spinbutton', { name: 'Longitud mínima', exact: true }).waitFor();
     let policySaveAttempts = 0;
@@ -1301,6 +1316,8 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
 
     phase = 'password policy reset confirmation and conflict';
+
+    console.info('Administration browser phase: password policy reset confirmation and conflict');
     await page.getByRole('button', { name: 'Editar reglas Reader', exact: true }).click();
     let policyResetAttempts = 0;
     const resetAttemptCount = () => policyResetAttempts;
@@ -1423,6 +1440,8 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
 
     phase = 'authenticated view content-edge alignment';
+
+    console.info('Administration browser phase: authenticated view content-edge alignment');
     const policyGeometry = await page.evaluate<{
       contentWidth: number;
       policyWidth: number;
@@ -1521,6 +1540,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     assert(readerMe.status === 401, 'Administrator cookie is not a Reader session');
     await readerMe.arrayBuffer();
     phase = 'canonical administration hierarchy';
+    console.info('Administration browser phase: canonical administration hierarchy');
     await page.getByRole('button', { name: /Administradores/ }).click();
     await page.getByRole('link', { name: 'Listado de administradores', exact: true }).click();
     await visible(page, 'Administradores');
@@ -1685,6 +1705,7 @@ export async function runAdminBrowserTest(): Promise<void> {
        VALUES ('qa-verification-noop-admin', 'active', 1, 1700000000000)`,
     );
     phase = 'administrator rows, search and responsive layout';
+    console.info('Administration browser phase: administrator rows, search and responsive layout');
     await page.goto(`${base}/admin/administrators`);
     await page.getByRole('table', { name: 'Listado de administradores', exact: true }).waitFor();
     await page.getByText('4 administradores en total', { exact: true }).waitFor();
@@ -1768,6 +1789,7 @@ export async function runAdminBrowserTest(): Promise<void> {
         'reader', '[redacted]', 'redacted', '[redacted]', 'success', '[redacted]', NULL, NULL)`,
     );
     phase = 'Administrator verification and recovery actions';
+    console.info('Administration browser phase: Administrator verification and recovery actions');
     await page.goto(`${base}/admin/administrators/qa-disabled-admin`);
     await visible(page, 'Detalle de administrador');
     await page.getByText('Deshabilitado', { exact: true }).waitFor();
@@ -1962,6 +1984,9 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
     const disabledAdminBody = await page.locator('body').innerText();
     phase = 'verify persisted Administrator message workflow copy';
+    console.info(
+      'Administration browser phase: verify persisted Administrator message workflow copy',
+    );
     assert(
       disabledAdminBody.includes(
         'Verificación: mensaje aceptado para programación; entrega no confirmada.',
@@ -1972,15 +1997,19 @@ export async function runAdminBrowserTest(): Promise<void> {
       'authoritative message workflows render as scheduled, not delivered',
     );
     phase = 'verify disabled Administrator reassurance copy';
+    console.info('Administration browser phase: verify disabled Administrator reassurance copy');
     assert(
       disabledAdminBody.includes('deshabilitada ni restaura sesiones'),
       'message copy does not imply account rehabilitation or session restoration',
     );
     phase = 'verify Administrator message privacy';
+    console.info('Administration browser phase: verify Administrator message privacy');
     assert(!disabledAdminBody.includes('browser-secret-token'), 'Admin UI hides token material');
     phase = 'verify Administrator action URL privacy';
+    console.info('Administration browser phase: verify Administrator action URL privacy');
     assert(!disabledAdminBody.includes('actionUrl'), 'Admin UI hides action URL material');
     phase = 'verify Administrator email body privacy';
+    console.info('Administration browser phase: verify Administrator email body privacy');
     assert(
       !disabledAdminBody.includes('browser-private-email-body-secret'),
       'Admin UI hides email content',
@@ -1989,6 +2018,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       `JSON.stringify([...Object.values(localStorage), ...Object.values(sessionStorage)])`,
     );
     phase = 'verify Admin storage privacy';
+    console.info('Administration browser phase: verify Admin storage privacy');
     assert(
       !administratorStoredValues.includes('browser-secret-token') &&
         !administratorStoredValues.includes('browser-private-email-body-secret') &&
@@ -1996,6 +2026,9 @@ export async function runAdminBrowserTest(): Promise<void> {
       'message credentials and content are absent from browser storage',
     );
     phase = 'seed local pending workflow and serve safe pending detail';
+    console.info(
+      'Administration browser phase: seed local pending workflow and serve safe pending detail',
+    );
     const pendingAt = Date.now();
     await sql(
       `UPDATE administrator_message_workflow SET state='pending', cooldown_until=${String(pendingAt + 60_000)},
@@ -2039,6 +2072,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       });
     });
     phase = 'reload pending Administrator detail projection';
+    console.info('Administration browser phase: reload pending Administrator detail projection');
     await page.reload();
     await visible(page, 'Detalle de administrador');
     await page
@@ -2093,6 +2127,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       'Administrator without password cannot request recovery',
     );
     phase = 'verified Administrator verification no-op';
+    console.info('Administration browser phase: verified Administrator verification no-op');
     await page.goto(`${base}/admin/administrators/qa-verification-noop-admin`);
     await visible(page, 'Detalle de administrador');
     const staleUnverifiedAction = page.getByRole('button', {
@@ -2140,6 +2175,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       'Users, Administrators, and Audit navigation use distinct section icons',
     );
     phase = 'global Administrative Audit filter controls';
+    console.info('Administration browser phase: global Administrative Audit filter controls');
     const auditActorFilter = page.getByRole('textbox', {
       name: 'Administrator actor ID',
       exact: true,
@@ -2160,6 +2196,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       await route.continue();
     });
     phase = 'global Administrative Audit apply filters';
+    console.info('Administration browser phase: global Administrative Audit apply filters');
     const filteredAuditResponse = page.waitForResponse(
       (response) =>
         response.request().method() === 'GET' &&
@@ -2167,24 +2204,30 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
     await page.getByRole('button', { name: 'Aplicar filtros', exact: true }).click();
     phase = 'global Administrative Audit loading announcement';
+    console.info('Administration browser phase: global Administrative Audit loading announcement');
     await page.getByText('Cargando auditoría…', { exact: true }).waitFor();
     releaseAuditRequest?.();
     phase = 'global Administrative Audit response arrival';
+    console.info('Administration browser phase: global Administrative Audit response arrival');
     const filteredResponse = await filteredAuditResponse;
     phase = 'global Administrative Audit response status';
+    console.info('Administration browser phase: global Administrative Audit response status');
     assert(filteredResponse.status() === 200, 'approved audit filters return 200');
     assert(
       filteredResponse.headers()['cache-control'] === 'private, no-store',
       'browser-observed Administrative Audit is private and no-store',
     );
     phase = 'global Administrative Audit response projection';
+    console.info('Administration browser phase: global Administrative Audit response projection');
     const filteredAudit = (await filteredResponse.json()) as { items: { id: string }[] };
     phase = 'global Administrative Audit fixture selection';
+    console.info('Administration browser phase: global Administrative Audit fixture selection');
     assert(
       filteredAudit.items.some((event) => event.id === 'browser-audit-safe'),
       'actor, action, result, and time filters select the fixture row',
     );
     phase = 'global Administrative Audit filtered request row';
+    console.info('Administration browser phase: global Administrative Audit filtered request row');
     const auditTable = page.getByRole('table', { name: 'Eventos de auditoría', exact: true });
     await auditTable.waitFor();
     const auditHeaders = await auditTable.getByRole('columnheader').allTextContents();
@@ -2248,6 +2291,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page.setViewportSize({ width: auditViewportBeforeNarrow, height: 800 });
     await page.unroute('**/v1/admin/audit-events*');
     phase = 'global Administrative Audit actor lookup';
+    console.info('Administration browser phase: global Administrative Audit actor lookup');
     await page.getByText('qa-disabled-admin@example.com', { exact: true }).waitFor();
     const auditText = await page.locator('body').innerText();
     for (const secret of [
@@ -2259,6 +2303,9 @@ export async function runAdminBrowserTest(): Promise<void> {
       assert(!auditText.includes(secret), 'Audit UI renders only the safe projection');
     }
     phase = 'deleted Reader Audit exact-ID filter and safe receipt projection';
+    console.info(
+      'Administration browser phase: deleted Reader Audit exact-ID filter and safe receipt projection',
+    );
     const deletedReaderFilter = page.getByRole('textbox', {
       name: 'ID exacto de Reader eliminado',
       exact: true,
@@ -2321,6 +2368,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       'clearing deleted Reader filter restores the existing Audit view',
     );
     phase = 'public/system audit event without an actor id';
+    console.info('Administration browser phase: public/system audit event without an actor id');
     const anonymousActorLookups: string[] = [];
     const recordAnonymousLookup = (request: BrowserRequest) => {
       const url = new URL(request.url());
@@ -2496,6 +2544,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
     await page.unroute('**/v1/admin/audit-events*');
     phase = 'user list, search and pagination';
+    console.info('Administration browser phase: user list, search and pagination');
     for (let i = 0; i < 12; i++) {
       const email = `qa-list-${String(i).padStart(2, '0')}@example.com`;
       const response = await http('/v1/auth/register', {
@@ -2525,6 +2574,9 @@ export async function runAdminBrowserTest(): Promise<void> {
        FROM user WHERE email = 'qa-list-01@example.com'`,
     );
     phase = 'deletion inbox home counter and current-state views';
+    console.info(
+      'Administration browser phase: deletion inbox home counter and current-state views',
+    );
     const inboxPendingResponse = await http('/v1/admin/deletion-requests?state=pending_review', {
       headers: { cookie: cookieHeader },
     });
@@ -3178,6 +3230,9 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page.getByRole('button', { name: 'Guardar cambios', exact: true }).click();
     await page.getByText('Usuario no encontrado', { exact: true }).waitFor();
     phase = 'Reader verification and recovery lifecycle actions';
+    console.info(
+      'Administration browser phase: Reader verification and recovery lifecycle actions',
+    );
     const lifecycleRegistration = await http('/v1/auth/register', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -3281,6 +3336,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     assert(verifiedDetail.status === 200, 'verified Reader detail remains readable');
     await verifiedDetail.arrayBuffer();
     phase = 'verified Reader password-recovery message request';
+    console.info('Administration browser phase: verified Reader password-recovery message request');
     const recoveryResponse = page.waitForResponse(
       (response) =>
         response.request().method() === 'POST' &&
@@ -3310,8 +3366,12 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page.goto(`${base}/admin/users/${encodeURIComponent(emailChangeReaderId)}`);
     await visible(page, 'Detalle de usuario');
     phase = 'Reader administrative email-change create, replace, resend, and cancel';
+    console.info(
+      'Administration browser phase: Reader administrative email-change create, replace, resend, and cancel',
+    );
     const canonicalReaderEmail = emailChangeReaderEmail;
     phase = 'Reader email-change account ETag lookup';
+    console.info('Administration browser phase: Reader email-change account ETag lookup');
     const accountBeforeCreate = await http(
       `/v1/admin/users/${encodeURIComponent(emailChangeReaderId)}`,
       {
@@ -3345,32 +3405,39 @@ export async function runAdminBrowserTest(): Promise<void> {
       await route.continue();
     });
     phase = 'Reader email-change Access controls';
+    console.info('Administration browser phase: Reader email-change Access controls');
     await selectTab(page, 'Acceso');
     phase = 'Reader email-change render pending state';
+    console.info('Administration browser phase: Reader email-change render pending state');
     await page
       .getByText('No hay una solicitud de cambio de correo pendiente.', { exact: true })
       .waitFor();
     phase = 'Reader email-change input';
+    console.info('Administration browser phase: Reader email-change input');
     await page
       .getByLabel('Nuevo correo', { exact: true })
       .fill('qa-email-change-first@example.com');
     phase = 'Reader email-change initial 503 request';
+    console.info('Administration browser phase: Reader email-change initial 503 request');
     const failedCreate = page.waitForResponse(
       (response) =>
         response.request().method() === 'POST' && response.url().endsWith('/email-changes'),
     );
     await page.getByRole('button', { name: 'Iniciar cambio', exact: true }).click();
     phase = 'Reader email-change 503 response arrival';
+    console.info('Administration browser phase: Reader email-change 503 response arrival');
     const failedCreateResponse = await failedCreate;
     phase = `Reader email-change scheduling status ${String(failedCreateResponse.status())}`;
     assert(failedCreateResponse.status() === 503, 'email-change scheduling failure is retryable');
     phase = 'Reader email-change 503 status message';
+    console.info('Administration browser phase: Reader email-change 503 status message');
     await page
       .getByText('No pudimos programar los avisos. Reintenta con la misma solicitud.', {
         exact: true,
       })
       .waitFor();
     phase = 'Reader email-change retry';
+    console.info('Administration browser phase: Reader email-change retry');
     const createResponse = page.waitForResponse(
       (response) =>
         response.request().method() === 'POST' && response.url().endsWith('/email-changes'),
@@ -3425,6 +3492,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       'email-change response contains no secrets or message body',
     );
     phase = 'Reader email-change pending projection';
+    console.info('Administration browser phase: Reader email-change pending projection');
     await page.getByText('qa-email-change-first@example.com', { exact: true }).waitFor();
     await page.getByText('Expira', { exact: true }).waitFor();
     await page.getByText('Revisión del workflow', { exact: true }).waitFor();
@@ -3566,11 +3634,14 @@ export async function runAdminBrowserTest(): Promise<void> {
       .waitFor();
     await page.unroute(`**/v1/admin/users/${emailChangeReaderId}/email-changes`);
     phase = 'user detail, reload, back and direct navigation';
+    console.info('Administration browser phase: user detail, reload, back and direct navigation');
     await sql(`DELETE FROM "user" WHERE id = '${emailChangeReaderId}'`);
     await page.goto(`${base}/admin/users`);
     phase = 'user list after email-change cleanup';
+    console.info('Administration browser phase: user list after email-change cleanup');
     await visible(page, 'Usuarios');
     phase = 'social fixture Reader lookup';
+    console.info('Administration browser phase: social fixture Reader lookup');
     const detailLookup = await http(`/v1/admin/users?email=${encodeURIComponent(regular)}`, {
       headers: { cookie: cookieHeader },
     });
@@ -3584,6 +3655,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       'regular detail identifier resolved',
     );
     phase = 'Reader session fixture seeding';
+    console.info('Administration browser phase: Reader session fixture seeding');
     const sessionNow = Math.floor(Date.now() / 1_000);
     const sessionFixtureIds = Array.from({ length: 27 }, () => crypto.randomUUID());
     const sessionFixtureValues = sessionFixtureIds.map((id, index) => {
@@ -3595,6 +3667,7 @@ export async function runAdminBrowserTest(): Promise<void> {
        VALUES ${sessionFixtureValues.join(',')}`,
     );
     phase = 'Reader session safe HTTP projection';
+    console.info('Administration browser phase: Reader session safe HTTP projection');
     const sessionsResponse = await http(
       `/v1/admin/users/${encodeURIComponent(regularDetailId)}/sessions?limit=50`,
       { headers: { cookie: cookieHeader } },
@@ -3603,6 +3676,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     assert(sessionsResponse.status === 200, 'Reader session page is available through Admin API');
     const sessionsText = await sessionsResponse.text();
     phase = 'Reader session response privacy projection';
+    console.info('Administration browser phase: Reader session response privacy projection');
     for (const secret of [
       ...sessionFixtureIds,
       ...sessionFixtureIds.map((_, index) => `session-token-private-${String(index)}`),
@@ -3614,11 +3688,13 @@ export async function runAdminBrowserTest(): Promise<void> {
     const sessionsPayload: unknown = JSON.parse(sessionsText);
     const sessionsContract = AdminReaderSessionsSchema.safeParse(sessionsPayload);
     phase = 'Reader session generated-contract projection';
+    console.info('Administration browser phase: Reader session generated-contract projection');
     if (!sessionsContract.success) {
       phase = `session contract mismatch: ${sessionsContract.error.issues.map((issue) => issue.path.join('.')).join(',')}`;
       assert(false, 'session page matches the generated Admin contract');
     }
     phase = 'Reader session projection safety assertions';
+    console.info('Administration browser phase: Reader session projection safety assertions');
     assert(
       sessionsContract.data.items.length === sessionsContract.data.total &&
         sessionsContract.data.total >= 27 &&
@@ -3639,6 +3715,9 @@ export async function runAdminBrowserTest(): Promise<void> {
       'session fixtures are present in the newest-first page',
     );
     phase = 'Reader detail remains available after sessions fixture setup';
+    console.info(
+      'Administration browser phase: Reader detail remains available after sessions fixture setup',
+    );
     const postSessionFixtureDetail = await http(
       `/v1/admin/users/${encodeURIComponent(regularDetailId)}`,
       { headers: { cookie: cookieHeader } },
@@ -3649,6 +3728,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
     await postSessionFixtureDetail.arrayBuffer();
     phase = 'social fixture D1 seed';
+    console.info('Administration browser phase: social fixture D1 seed');
     const socialAssociationIds = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
     const [noOpAssociation, facebookAssociation, finalGoogleAssociation] = socialAssociationIds;
     assert(
@@ -3666,17 +3746,20 @@ export async function runAdminBrowserTest(): Promise<void> {
               ('${finalGoogleAssociation}', 'external-google-b-secret', 'google', '${regularDetailId}', 'google-b-access-secret', 'google-b-refresh-secret', 'google-b-id-secret', ${String(socialCreatedAt + 3600)}, ${String(socialCreatedAt + 7200)}, 'profile secret-scope', NULL, ${String(socialCreatedAt + 2)}, ${String(socialCreatedAt + 2)})`,
     );
     phase = 'social projection privacy';
+    console.info('Administration browser phase: social projection privacy');
     const socialProjectionResponse = await http(
       `/v1/admin/users/${encodeURIComponent(regularDetailId)}`,
       { headers: { cookie: cookieHeader } },
     );
     phase = 'social safe projection response';
+    console.info('Administration browser phase: social safe projection response');
     assert(
       socialProjectionResponse.status === 200,
       'safe social detail is readable through Worker',
     );
     const socialProjectionText = await socialProjectionResponse.text();
     phase = 'social projection secret redaction';
+    console.info('Administration browser phase: social projection secret redaction');
     for (const secret of [
       'external-google-a-secret',
       'external-facebook-secret',
@@ -3695,6 +3778,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     }
     const socialDetailResult = AdminReaderDetailSchema.safeParse(JSON.parse(socialProjectionText));
     phase = 'social projection generated contract';
+    console.info('Administration browser phase: social projection generated contract');
     if (!socialDetailResult.success) {
       phase = `social Admin schema mismatch: ${socialDetailResult.error.issues.map((issue) => issue.path.join('.')).join(',')}`;
       assert(false, 'social detail matches generated Admin runtime contract');
@@ -3753,6 +3837,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page.getByText('1 usuario en total', { exact: true }).waitFor();
     await table.getByText(regular, { exact: true }).waitFor();
     phase = 'regular Reader detail after email-change flow';
+    console.info('Administration browser phase: regular Reader detail after email-change flow');
     let detailAccountDetailsReads = 0;
     await page.route('**/v1/admin/users/*/account-details', async (route) => {
       detailAccountDetailsReads++;
@@ -3760,11 +3845,14 @@ export async function runAdminBrowserTest(): Promise<void> {
     });
     await page.getByRole('link', { name: 'Ver detalle', exact: true }).click();
     phase = 'regular Reader detail fields';
+    console.info('Administration browser phase: regular Reader detail fields');
     await visible(page, 'Detalle de usuario');
     await selectTab(page, 'Resumen');
     phase = 'regular Reader summary canonical email';
+    console.info('Administration browser phase: regular Reader summary canonical email');
     await page.getByText(regular, { exact: true }).waitFor();
     phase = 'regular Reader summary verification';
+    console.info('Administration browser phase: regular Reader summary verification');
     await page.getByText('Correo verificado', { exact: true }).waitFor();
     await page.getByText('Identificador', { exact: true }).waitFor();
     await page.getByText('Rol', { exact: true }).waitFor();
@@ -3781,6 +3869,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       'Reader detail exposes the approved tab order',
     );
     phase = 'regular Reader Access operations';
+    console.info('Administration browser phase: regular Reader Access operations');
     await selectTab(page, 'Acceso');
     await page.getByRole('heading', { name: 'Correo y verificación', exact: true }).waitFor();
     await page.getByRole('heading', { name: 'Contraseña y recuperación', exact: true }).waitFor();
@@ -3834,6 +3923,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     await selectTab(page, 'Sesiones');
     const uiSessionsResponseValue = await uiSessionsResponse;
     phase = 'Reader session UI response contract';
+    console.info('Administration browser phase: Reader session UI response contract');
     assert(uiSessionsResponseValue.status() === 200, 'Sessions tab loads its own session list');
     const uiSessionsPayload: unknown = await uiSessionsResponseValue.json();
     const uiSessionsContract = AdminReaderSessionsSchema.safeParse(uiSessionsPayload);
@@ -3852,6 +3942,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       'UI session response contains both timestamp-correlated fixtures',
     );
     phase = 'Reader sessions list, pagination and privacy';
+    console.info('Administration browser phase: Reader sessions list, pagination and privacy');
     await page.getByRole('heading', { name: 'Sesiones Reader', exact: true }).waitFor();
     await page
       .getByText(`${String(sessionsContract.data.total)} sesiones activas`, { exact: true })
@@ -3882,6 +3973,10 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
 
     phase = 'individual Reader session revoke confirmation and failure retry';
+
+    console.info(
+      'Administration browser phase: individual Reader session revoke confirmation and failure retry',
+    );
     let failSessionRevokeOnce = true;
     const sessionRevokeRequests: {
       readonly url: string;
@@ -4026,6 +4121,8 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
 
     phase = 'absent Reader session no-op convergence';
+
+    console.info('Administration browser phase: absent Reader session no-op convergence');
     const absentSessionRow = sessionRows.filter({
       hasText: `${refreshedAbsentUiFixtureSession.selector.slice(0, 7)}…${refreshedAbsentUiFixtureSession.selector.slice(-4)}`,
     });
@@ -4065,6 +4162,8 @@ export async function runAdminBrowserTest(): Promise<void> {
       .waitFor();
 
     phase = 'Reader revoke all and empty state';
+
+    console.info('Administration browser phase: Reader revoke all and empty state');
     const revokeAllButton = page.getByRole('button', {
       name: 'Revocar todas las sesiones',
       exact: true,
@@ -4129,11 +4228,15 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page.getByRole('tab', { name: 'Ciclo de vida', exact: true }).click();
     await selectTab(page, 'Actividad');
     phase = 'Google link activity label and mode';
+    console.info('Administration browser phase: Google link activity label and mode');
     await page.getByText('Google vinculado', { exact: true }).waitFor();
     await page
       .getByText('Proveedor: Google. Modalidad: confirmación explícita.', { exact: true })
       .waitFor();
     phase = 'Google, Facebook, and unknown-provider unlink activity labels';
+    console.info(
+      'Administration browser phase: Google, Facebook, and unknown-provider unlink activity labels',
+    );
     const googleUnlinkedLabel = page.getByText('Google desvinculado', { exact: true });
     const facebookUnlinkedLabel = page.getByText('Facebook desvinculado', { exact: true });
     const unknownUnlinkedLabel = page.getByText('Proveedor desvinculado', { exact: true });
@@ -4151,9 +4254,11 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
     await selectTab(page, 'Ciclo de vida');
     phase = 'deletion lifecycle panel visible';
+    console.info('Administration browser phase: deletion lifecycle panel visible');
     await page.getByRole('heading', { name: 'Solicitud de eliminación', exact: true }).waitFor();
     await selectTab(page, 'Acceso');
     phase = 'social association safe projection';
+    console.info('Administration browser phase: social association safe projection');
     await page.getByRole('heading', { name: 'Proveedores vinculados', exact: true }).waitFor();
     await page
       .getByText('external-google-a-secret', { exact: true })
@@ -4166,11 +4271,14 @@ export async function runAdminBrowserTest(): Promise<void> {
       'Admin social projection never renders provider ids, tokens or scopes',
     );
     phase = 'social availability label';
+    console.info('Administration browser phase: social availability label');
     await page.getByText('No disponible en esta configuración', { exact: true }).first().waitFor();
     await page.getByText('Google', { exact: true }).first().waitFor();
     await page.getByText('Facebook', { exact: true }).first().waitFor();
 
     phase = 'social verified unlink confirmation';
+
+    console.info('Administration browser phase: social verified unlink confirmation');
     const verifiedCard = page.locator('li').filter({ hasText: facebookAssociation });
     const socialRequestsBeforeConfirmation = { count: 0 };
     const countSocialRequest = (request: BrowserRequest) => {
@@ -4180,6 +4288,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     };
     page.on('request', countSocialRequest);
     phase = 'open verified unlink confirmation';
+    console.info('Administration browser phase: open verified unlink confirmation');
     await verifiedCard.getByRole('button', { name: 'Desvincular Facebook', exact: true }).focus();
     await page.keyboard.press('Enter');
     const noOpDialog = page.getByRole('alertdialog', {
@@ -4187,6 +4296,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     });
     await noOpDialog.waitFor();
     phase = 'verify verified unlink copy';
+    console.info('Administration browser phase: verify verified unlink copy');
     const verifiedConfirmationText = await noOpDialog.innerText();
     const verifiedConfirmation = verifiedConfirmationText.replace(/\s+/g, ' ').trim();
     assert(
@@ -4202,27 +4312,33 @@ export async function runAdminBrowserTest(): Promise<void> {
       'verified unlink confirmation explains the notice condition without exposing account or provider details',
     );
     phase = 'verify no social mutation before confirmation';
+    console.info('Administration browser phase: verify no social mutation before confirmation');
     assert(
       socialRequestsBeforeConfirmation.count === 0,
       'unlink does not send before confirmation',
     );
     await noOpDialog.getByRole('button', { name: 'Cancelar', exact: true }).click();
     phase = 'set unverified Reader email fixture';
+    console.info('Administration browser phase: set unverified Reader email fixture');
     await sql(`UPDATE "user" SET email_verified = 0 WHERE id = '${regularDetailId}'`);
     phase = 'reload unverified Reader detail';
+    console.info('Administration browser phase: reload unverified Reader detail');
     await page.reload();
     await visible(page, 'Detalle de usuario');
     await page.getByRole('tab', { name: 'Acceso', exact: true }).waitFor();
     phase = 'select Access for unverified Reader';
+    console.info('Administration browser phase: select Access for unverified Reader');
     await selectTab(page, 'Acceso');
     const unverifiedCard = page.locator('li').filter({ hasText: facebookAssociation });
     phase = 'open unverified social unlink dialog';
+    console.info('Administration browser phase: open unverified social unlink dialog');
     await unverifiedCard.getByRole('button', { name: 'Desvincular Facebook', exact: true }).click();
     const unverifiedDialog = page.getByRole('alertdialog', {
       name: 'Confirmar desvinculación de Facebook',
     });
     await unverifiedDialog.waitFor();
     phase = 'verify unverified unlink copy';
+    console.info('Administration browser phase: verify unverified unlink copy');
     const unverifiedConfirmation = (await unverifiedDialog.innerText()).replace(/\s+/g, ' ').trim();
     assert(
       unverifiedConfirmation.includes(
@@ -4235,24 +4351,35 @@ export async function runAdminBrowserTest(): Promise<void> {
       'unverified unlink confirmation states no automatic notice and exposes no account or provider details',
     );
     phase = 'cancel unverified unlink confirmation';
+    console.info('Administration browser phase: cancel unverified unlink confirmation');
     await unverifiedDialog.getByRole('button', { name: 'Cancelar', exact: true }).click();
     phase = 'restore verified Reader email fixture';
+    console.info('Administration browser phase: restore verified Reader email fixture');
     await sql(`UPDATE "user" SET email_verified = 1 WHERE id = '${regularDetailId}'`);
     phase = 'reload verified Reader detail after unverified copy';
+    console.info(
+      'Administration browser phase: reload verified Reader detail after unverified copy',
+    );
     await page.reload();
     await visible(page, 'Detalle de usuario');
     await page.getByRole('tab', { name: 'Acceso', exact: true }).waitFor();
     phase = 'select Access after restoring verified email';
+    console.info('Administration browser phase: select Access after restoring verified email');
     await selectTab(page, 'Acceso');
     phase = 'open no-op unlink confirmation';
+    console.info('Administration browser phase: open no-op unlink confirmation');
     const noOpCard = page.locator('li').filter({ hasText: noOpAssociation });
     await noOpCard.getByRole('button', { name: 'Desvincular Google', exact: true }).click();
     phase = 'wait for no-op unlink confirmation';
+    console.info('Administration browser phase: wait for no-op unlink confirmation');
     const noOpConfirmation = page.getByRole('alertdialog', {
       name: 'Confirmar desvinculación de Google',
     });
     await noOpConfirmation.waitFor();
     phase = 'delete social association during no-op confirmation';
+    console.info(
+      'Administration browser phase: delete social association during no-op confirmation',
+    );
     await sql(
       `DELETE FROM account WHERE id = '${noOpAssociation}' AND user_id = '${regularDetailId}'`,
     );
@@ -4286,8 +4413,10 @@ export async function runAdminBrowserTest(): Promise<void> {
       .getByRole('button', { name: 'Confirmar desvinculación de Google', exact: true })
       .click();
     phase = 'receive no-op social unlink response';
+    console.info('Administration browser phase: receive no-op social unlink response');
     const [noOpRequestValue, noOpResponseValue] = await Promise.all([noOpRequest, noOpResponse]);
     phase = 'verify exact no-op social unlink URL';
+    console.info('Administration browser phase: verify exact no-op social unlink URL');
     page.off('request', countSocialRequest);
     const expectedNoOpUrl = new URL(
       `/v1/admin/users/${encodeURIComponent(regularDetailId)}/social-identities/${encodeURIComponent(noOpAssociation)}`,
@@ -4298,6 +4427,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       'no-op unlink uses the exact scoped DELETE URL',
     );
     phase = 'verify no-op social unlink response';
+    console.info('Administration browser phase: verify no-op social unlink response');
     assert(noOpResponseValue.status() === 200, 'missing association is an HTTP no-op');
     assert(
       noOpRequestValue.headers()['if-match'] === '"1"' &&
@@ -4314,17 +4444,21 @@ export async function runAdminBrowserTest(): Promise<void> {
       'no-op is presented as changed false, never as a committed unlink',
     );
     phase = 'wait for stable no-op message';
+    console.info('Administration browser phase: wait for stable no-op message');
     await page
       .getByText('Esta asociación ya no estaba vinculada; no se aplicó ningún cambio.', {
         exact: true,
       })
       .waitFor();
     phase = 'wait for no-op row removal';
+    console.info('Administration browser phase: wait for no-op row removal');
     await noOpCard.waitFor({ state: 'detached' });
     phase = 'verify no-op authoritative refresh';
+    console.info('Administration browser phase: verify no-op authoritative refresh');
     assert(noOpDetailRefreshes > 0, 'no-op unlink refreshes authoritative Reader detail');
     page.off('request', countNoOpDetailRefresh);
     phase = 'verify stable no-op status';
+    console.info('Administration browser phase: verify stable no-op status');
     assert(
       await page
         .getByText('Esta asociación ya no estaba vinculada; no se aplicó ningún cambio.', {
@@ -4334,8 +4468,10 @@ export async function runAdminBrowserTest(): Promise<void> {
       'no-op status survives removal of the stale association row',
     );
     phase = 'verify no-op privacy';
+    console.info('Administration browser phase: verify no-op privacy');
     const noOpBody = await page.locator('body').innerText();
     phase = 'verify no-op privacy';
+    console.info('Administration browser phase: verify no-op privacy');
     assert(
       !noOpBody.includes('social-access-secret') &&
         !noOpBody.includes('secret-scope') &&
@@ -4343,7 +4479,10 @@ export async function runAdminBrowserTest(): Promise<void> {
       'no-op unlink status and refreshed detail expose no provider secrets',
     );
     phase = 'establish Reader session for no-op preservation check';
-    const readerSessionAfterNoOpLogin = await http('/v1/auth/login', {
+    console.info(
+      'Administration browser phase: establish Reader session for no-op preservation check',
+    );
+    const readerSessionAfterNoOpLogin = await http('/v1/auth/reader-session/login', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ email: regular, password }),
@@ -4352,15 +4491,9 @@ export async function runAdminBrowserTest(): Promise<void> {
       readerSessionAfterNoOpLogin.status === 200,
       'Reader can sign in after session revocation',
     );
-    const readerCookieAfterSessionRevoke = readerSessionAfterNoOpLogin.headers
-      .get('set-cookie')
-      ?.split(';')[0];
-    assert(
-      readerCookieAfterSessionRevoke !== undefined && readerCookieAfterSessionRevoke.length > 0,
-      'fresh Reader session cookie captured for no-op preservation check',
-    );
+    const readerCookieAfterSessionRevoke = await readerAccessToken(readerSessionAfterNoOpLogin);
     const readerSessionAfterNoOp = await http('/v1/me', {
-      headers: { cookie: readerCookieAfterSessionRevoke },
+      headers: { authorization: `Bearer ${readerCookieAfterSessionRevoke}` },
     });
     assert(readerSessionAfterNoOp.status === 200, 'no-op leaves Reader session active');
     await readerSessionAfterNoOp.arrayBuffer();
@@ -4375,6 +4508,8 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
 
     phase = 'social unlink active-deletion policy';
+
+    console.info('Administration browser phase: social unlink active-deletion policy');
     const deletionForSocial = await http(
       `/v1/admin/users/${encodeURIComponent(regularDetailId)}/deletion-requests`,
       {
@@ -4389,6 +4524,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       },
     );
     phase = 'social active-deletion request committed';
+    console.info('Administration browser phase: social active-deletion request committed');
     if (deletionForSocial.status !== 201) {
       const deletionProblem = (await deletionForSocial.json()) as { code?: unknown };
       phase = `social active-deletion response ${String(deletionForSocial.status)} ${String(deletionProblem.code)}`;
@@ -4399,6 +4535,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     await visible(page, 'Detalle de usuario');
     await selectTab(page, 'Acceso');
     phase = 'social unlink blocked by active deletion';
+    console.info('Administration browser phase: social unlink blocked by active deletion');
     const facebookCardDuringDeletion = page.locator('li').filter({ hasText: facebookAssociation });
     await facebookCardDuringDeletion
       .getByRole('button', { name: 'Desvincular Facebook', exact: true })
@@ -4445,10 +4582,13 @@ export async function runAdminBrowserTest(): Promise<void> {
     await selectTab(page, 'Acceso');
 
     phase = 'social unlink stale account ETag';
+
+    console.info('Administration browser phase: social unlink stale account ETag');
     const beforeStaleAccess = await http(`/v1/admin/users/${encodeURIComponent(regularDetailId)}`, {
       headers: { cookie: cookieHeader },
     });
     phase = 'social stale ETag detail lookup';
+    console.info('Administration browser phase: social stale ETag detail lookup');
     assert(beforeStaleAccess.status === 200, 'current account revision is available');
     const staleEtag = beforeStaleAccess.headers.get('etag');
     assert(staleEtag !== null, 'current account ETag is present before the race');
@@ -4466,12 +4606,14 @@ export async function runAdminBrowserTest(): Promise<void> {
       },
     );
     phase = 'social stale ETag concurrent account update';
+    console.info('Administration browser phase: social stale ETag concurrent account update');
     assert(
       accessBeforeStale.status === 200,
       'Reader is disabled through public Admin access route',
     );
     const staleFacebookCard = page.locator('li').filter({ hasText: facebookAssociation });
     phase = 'social stale ETag unlink mutation';
+    console.info('Administration browser phase: social stale ETag unlink mutation');
     await staleFacebookCard
       .getByRole('button', { name: 'Desvincular Facebook', exact: true })
       .click();
@@ -4495,6 +4637,8 @@ export async function runAdminBrowserTest(): Promise<void> {
       .waitFor();
 
     phase = 'social unlink required account ETag';
+
+    console.info('Administration browser phase: social unlink required account ETag');
     await page.reload();
     await visible(page, 'Detalle de usuario');
     await selectTab(page, 'Acceso');
@@ -4543,6 +4687,8 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
 
     phase = 'social unlink ambiguous committed retry';
+
+    console.info('Administration browser phase: social unlink ambiguous committed retry');
     const rehabilitateRevision = Number(staleEtag.replaceAll('"', '')) + 1;
     const rehabilitated = await http(
       `/v1/admin/users/${encodeURIComponent(regularDetailId)}/access`,
@@ -4557,18 +4703,16 @@ export async function runAdminBrowserTest(): Promise<void> {
       },
     );
     assert(rehabilitated.status === 200, 'disabled Reader remains manageable and is rehabilitated');
-    const relogin = await http('/v1/auth/login', {
+    const relogin = await http('/v1/auth/reader-session/login', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ email: regular, password }),
     });
     assert(relogin.status === 200, 'Reader can sign in again before final social unlink');
-    const socialReaderCookie = relogin.headers.get('set-cookie')?.split(';')[0];
-    assert(
-      socialReaderCookie !== undefined && socialReaderCookie.length > 0,
-      'fresh Reader session captured',
-    );
-    const activeReaderSession = await http('/v1/me', { headers: { cookie: socialReaderCookie } });
+    const socialReaderCookie = await readerAccessToken(relogin);
+    const activeReaderSession = await http('/v1/me', {
+      headers: { authorization: `Bearer ${socialReaderCookie}` },
+    });
     assert(activeReaderSession.status === 200, 'Reader session is live before successful unlink');
     await activeReaderSession.arrayBuffer();
     await page.reload();
@@ -4643,7 +4787,9 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page.unroute(
       `**/v1/admin/users/${regularDetailId}/social-identities/${facebookAssociation}`,
     );
-    const revokedReaderSession = await http('/v1/me', { headers: { cookie: socialReaderCookie } });
+    const revokedReaderSession = await http('/v1/me', {
+      headers: { authorization: `Bearer ${socialReaderCookie}` },
+    });
     assert(
       revokedReaderSession.status === 401,
       'successful social unlink revokes the Reader session',
@@ -4652,6 +4798,8 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page.getByText(facebookAssociation, { exact: true }).waitFor({ state: 'hidden' });
 
     phase = 'social unlink last usable login policy';
+
+    console.info('Administration browser phase: social unlink last usable login policy');
     await sql(
       `DELETE FROM account WHERE user_id = '${regularDetailId}' AND provider_id = 'credential'`,
     );
@@ -4687,20 +4835,19 @@ export async function runAdminBrowserTest(): Promise<void> {
         FROM account WHERE provider_id = 'credential' AND user_id <> '${regularDetailId}' LIMIT 1`,
     );
     phase = 'Reader access lifecycle confirmation and session effects';
+    console.info(
+      'Administration browser phase: Reader access lifecycle confirmation and session effects',
+    );
     await page.reload();
     await visible(page, 'Detalle de usuario');
     await selectTab(page, 'Ciclo de vida');
-    const accessLogin = await http('/v1/auth/login', {
+    const accessLogin = await http('/v1/auth/reader-session/login', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ email: regular, password }),
     });
     assert(accessLogin.status === 200, 'Reader session can be established before access disable');
-    const accessReaderCookie = accessLogin.headers.get('set-cookie')?.split(';')[0];
-    assert(
-      accessReaderCookie !== undefined && accessReaderCookie.length > 0,
-      'Reader session cookie is available for access lifecycle assertion',
-    );
+    const accessReaderCookie = await readerAccessToken(accessLogin);
     await accessLogin.arrayBuffer();
     const accessMutationRequests: string[] = [];
     const countAccessMutation = (request: BrowserRequest) => {
@@ -4748,7 +4895,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     assert(accessMutationCount() === 1, 'confirmation sends one access state mutation');
     await page.getByText('Acceso deshabilitado.', { exact: true }).waitFor();
     const disabledReaderSession = await http('/v1/me', {
-      headers: { cookie: accessReaderCookie },
+      headers: { authorization: `Bearer ${accessReaderCookie}` },
     });
     assert(
       disabledReaderSession.status === 401,
@@ -4781,14 +4928,14 @@ export async function runAdminBrowserTest(): Promise<void> {
     assert(accessMutationCount() === 2, 'rehabilitation follows its own confirmation');
     await page.getByRole('button', { name: 'Deshabilitar acceso', exact: true }).waitFor();
     const priorSessionAfterRehabilitation = await http('/v1/me', {
-      headers: { cookie: accessReaderCookie },
+      headers: { authorization: `Bearer ${accessReaderCookie}` },
     });
     assert(
       priorSessionAfterRehabilitation.status === 401,
       'rehabilitation does not restore the previously revoked Reader session',
     );
     await priorSessionAfterRehabilitation.arrayBuffer();
-    const rehabilitatedReaderLogin = await http('/v1/auth/login', {
+    const rehabilitatedReaderLogin = await http('/v1/auth/reader-session/login', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ email: regular, password }),
@@ -4801,6 +4948,8 @@ export async function runAdminBrowserTest(): Promise<void> {
     page.off('request', countAccessMutation);
 
     phase = 'Reader access dialog keyboard and mobile reflow';
+
+    console.info('Administration browser phase: Reader access dialog keyboard and mobile reflow');
     await page.reload();
     await visible(page, 'Detalle de usuario');
     const desktopViewport = page.viewportSize();
@@ -4844,6 +4993,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     await accessTrigger.focus();
     await page.keyboard.press('Enter');
     phase = 'native access confirmation opens';
+    console.info('Administration browser phase: native access confirmation opens');
     const accessDialog = page.getByRole('dialog', { name: 'Confirmar cambio de acceso' });
     await accessDialog.waitFor();
     assert(
@@ -4855,6 +5005,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       'keyboard opening focuses the safe cancel action',
     );
     phase = 'access modal contains keyboard focus';
+    console.info('Administration browser phase: access modal contains keyboard focus');
     await page.keyboard.press('Tab');
     assert(
       await page.evaluate<boolean>(
@@ -4869,6 +5020,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
     await page.keyboard.press('Shift+Tab');
     phase = 'access modal wraps reverse keyboard focus';
+    console.info('Administration browser phase: access modal wraps reverse keyboard focus');
     assert(
       await page.evaluate<boolean>(
         `document.activeElement?.textContent?.trim() === 'Confirmar deshabilitación'`,
@@ -4886,6 +5038,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     };
     page.on('request', countCancellationMutation);
     phase = 'Escape cancels access confirmation';
+    console.info('Administration browser phase: Escape cancels access confirmation');
     await page.keyboard.press('Escape');
     await accessDialog.waitFor({ state: 'hidden' });
     assert(
@@ -4918,6 +5071,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
     await page.getByRole('button', { name: 'Confirmar', exact: true }).click();
     phase = 'deletion create response';
+    console.info('Administration browser phase: deletion create response');
     const createRequest = await deletionCreateRequest;
     const deletionCreatedResponse = await deletionCreateResponse;
     assert(
@@ -4959,6 +5113,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
     await page.reload();
     phase = 'deletion detail reload heading';
+    console.info('Administration browser phase: deletion detail reload heading');
     await visible(page, 'Detalle de usuario');
     await selectTab(page, 'Resumen');
     const deletionSummary = await page.locator('dl').first().innerText();
@@ -4969,8 +5124,10 @@ export async function runAdminBrowserTest(): Promise<void> {
       'Summary shows the active deletion request without duplicating effective access',
     );
     phase = 'deletion lifecycle after reload';
+    console.info('Administration browser phase: deletion lifecycle after reload');
     await page.getByRole('tab', { name: 'Ciclo de vida', exact: true }).click();
     phase = 'deletion snapshot after reload';
+    console.info('Administration browser phase: deletion snapshot after reload');
     await page.getByText(/^Acceso efectivo:\s*Suspendido$/).waitFor();
     await page.getByText('Acceso previo (snapshot): Activo', { exact: true }).waitFor();
     assert(
@@ -4978,6 +5135,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       'pending review exposes one approval-and-erasure confirmation',
     );
     phase = 'deletion access control blocking';
+    console.info('Administration browser phase: deletion access control blocking');
     const accessPage = await page.context().newPage();
     await accessPage.goto(`${base}/admin/users/${encodeURIComponent(regularDetailId)}`);
     await visible(accessPage, 'Detalle de usuario');
@@ -5011,6 +5169,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
     await selectTab(page, 'Ciclo de vida');
     phase = 'deletion decision note and transition';
+    console.info('Administration browser phase: deletion decision note and transition');
     await page
       .getByLabel('Nota (obligatoria para rechazar; opcional para eliminar)', { exact: true })
       .fill(deletionNote);
@@ -5057,6 +5216,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       )
       .waitFor();
     phase = 'deletion retry payload freeze draft edit';
+    console.info('Administration browser phase: deletion retry payload freeze draft edit');
     await page
       .locator('#deletion-decision-note')
       .fill('Changed draft must not alter the pending command');
@@ -5066,6 +5226,7 @@ export async function runAdminBrowserTest(): Promise<void> {
         response.url().endsWith(`/deletion-requests/${createdDeletion.requestId}/status`),
     );
     phase = 'deletion retry payload freeze response';
+    console.info('Administration browser phase: deletion retry payload freeze response');
     await page.getByRole('button', { name: 'Reintentar acción pendiente', exact: true }).click();
     const transitionResponse = await retryResponse;
     assert(
@@ -5099,6 +5260,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       'reject is an observable transition',
     );
     phase = 'rejection committed detail refresh';
+    console.info('Administration browser phase: rejection committed detail refresh');
     await page
       .getByText(
         'No hay una solicitud activa. Crear una suspende el acceso y revoca las sesiones.',
@@ -5115,6 +5277,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       'decision note is absent from activity projection',
     );
     phase = 'rejection reload restoration';
+    console.info('Administration browser phase: rejection reload restoration');
     await page.reload();
     await visible(page, 'Detalle de usuario');
     await page.getByRole('tab', { name: 'Ciclo de vida', exact: true }).click();
@@ -5124,6 +5287,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       'rejection restores active access after reload',
     );
     phase = 'rejection restored';
+    console.info('Administration browser phase: rejection restored');
     await page.getByRole('tab', { name: 'Ciclo de vida', exact: true }).click();
     await page.getByRole('button', { name: 'Crear solicitud', exact: true }).click();
     await page.getByRole('alertdialog', { name: 'Confirmar acción' }).waitFor();
@@ -5139,10 +5303,12 @@ export async function runAdminBrowserTest(): Promise<void> {
       )
       .waitFor();
     phase = 'deletion request and rejection activity';
+    console.info('Administration browser phase: deletion request and rejection activity');
     await page.getByRole('tab', { name: 'Actividad', exact: true }).click();
     await page.getByText('deletion-requested', { exact: true }).first().waitFor();
     await page.getByText('deletion-rejected', { exact: true }).waitFor();
     phase = 'deletion activity privacy';
+    console.info('Administration browser phase: deletion activity privacy');
     assert(
       !(await page.locator('body').innerText()).includes(deletionNote),
       'activity omits arbitrary decision note',
@@ -5161,6 +5327,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
     await page.reload();
     phase = 'regular Reader activity detail reload';
+    console.info('Administration browser phase: regular Reader activity detail reload');
     await visible(page, 'Detalle de usuario');
     let releaseActivity: (() => void) | undefined;
     const activityGate = new Promise<void>((resolve) => {
@@ -5261,6 +5428,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page.goto(`${base}/admin/users/${encodeURIComponent(regularDetailId)}/edit`);
     await visible(page, 'Editar datos de cuenta');
     phase = 'account edit authorization failures';
+    console.info('Administration browser phase: account edit authorization failures');
     await firstNameInput.fill('Grace');
     await sql('UPDATE "admin_session" SET expires_at = 0');
     await page.getByRole('button', { name: 'Guardar cambios', exact: true }).click();
@@ -5328,6 +5496,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     await visible(page, 'Usuarios');
     await page.getByText('14 usuarios en total', { exact: true }).waitFor();
     phase = 'retryable User list failure';
+    console.info('Administration browser phase: retryable User list failure');
     await sql('ALTER TABLE "admin_session" RENAME TO "admin_session_qa_list_unavailable"');
     try {
       await page
@@ -5361,6 +5530,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page.goto(`${base}/admin/`);
     await visible(page, 'Sesión de administración');
     phase = 'retryable service failure';
+    console.info('Administration browser phase: retryable service failure');
     await sql('ALTER TABLE "admin_session" RENAME TO "admin_session_qa_unavailable"');
     try {
       await page.reload();
@@ -5377,6 +5547,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page.getByRole('button', { name: 'Reintentar', exact: true }).click();
     await visible(page, 'Sesión de administración');
     phase = 'administrator logout';
+    console.info('Administration browser phase: administrator logout');
     await page.getByRole('button', { name: 'Cerrar sesión', exact: true }).click();
     await visible(page, 'Administración');
     for (const path of ['/v1/me', '/v1/admin/me']) {
@@ -5387,11 +5558,23 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page.goto(`${base}/admin/`);
     await visible(page, 'Administración');
     phase = 'regular User login and denial';
-    const readerLogin = await context.request.post(`${base}/v1/auth/login`, {
+    console.info('Administration browser phase: regular User login and denial');
+    const readerLogin = await context.request.post(`${base}/v1/auth/reader-session/login`, {
       data: { email: regular, password },
     });
     assert(readerLogin.status() === 200, 'Reader credentials establish only a Reader session');
-    await readerLogin.body();
+    const readerCredentials = (await readerLogin.json()) as {
+      readonly accessToken: string;
+      readonly refreshToken: string;
+    };
+    await page.route('**/v1/admin/**', (route) =>
+      route.continue({
+        headers: {
+          ...route.request().headers(),
+          authorization: `Bearer ${readerCredentials.accessToken}`,
+        },
+      }),
+    );
     await page.goto(`${base}/admin/`);
     await visible(page, 'Acceso denegado');
     await page.reload();
@@ -5402,9 +5585,14 @@ export async function runAdminBrowserTest(): Promise<void> {
       (await page.getByRole('button', { name: 'Menú de usuario', exact: true }).count()) === 0,
       'denied route does not expose administrative layout',
     );
-    const regularResponse = await context.request.get(`${base}/v1/me`);
+    const readerAuthorization = { authorization: `Bearer ${readerCredentials.accessToken}` };
+    const regularResponse = await context.request.get(`${base}/v1/me`, {
+      headers: readerAuthorization,
+    });
     assert(regularResponse.status() === 200, '403 denial preserves regular User session');
-    const deniedResponse = await context.request.get(`${base}/v1/admin/me`);
+    const deniedResponse = await context.request.get(`${base}/v1/admin/me`, {
+      headers: readerAuthorization,
+    });
     assert(deniedResponse.status() === 403, 'server remains permission authority');
     await page.goto(`${base}/admin/users`);
     await visible(page, 'Acceso denegado');
@@ -5416,22 +5604,29 @@ export async function runAdminBrowserTest(): Promise<void> {
       (await page.getByRole('button', { name: 'Menú de usuario', exact: true }).count()) === 0,
       'denied route does not expose administrative layout',
     );
-    const deniedList = await context.request.get(`${base}/v1/admin/users`);
+    const deniedList = await context.request.get(`${base}/v1/admin/users`, {
+      headers: readerAuthorization,
+    });
     assert(deniedList.status() === 403, 'user list stays protected for regular Users');
     await deniedList.body();
-    const readerLogout = await context.request.post(`${base}/v1/auth/sign-out`, { data: {} });
+    const readerLogout = await context.request.post(`${base}/v1/auth/reader-session/logout`, {
+      data: { refreshToken: readerCredentials.refreshToken },
+    });
     assert(readerLogout.status() === 200, 'Reader logout targets Reader session only');
     await readerLogout.body();
+    await page.unroute('**/v1/admin/**');
     await visible(page, 'Administración');
     await page.goto(`${base}/admin/users/${encodeURIComponent(regularDetailId)}`);
     await visible(page, 'Administración');
     phase = 'unverified login';
-    const unverifiedLogin = await context.request.post(`${base}/v1/auth/login`, {
+    console.info('Administration browser phase: unverified login');
+    const unverifiedLogin = await context.request.post(`${base}/v1/auth/reader-session/login`, {
       data: { email: unverified, password },
     });
     assert(unverifiedLogin.status() === 403, 'unverified Reader remains blocked by Reader policy');
     await unverifiedLogin.body();
     phase = 'expired session';
+    console.info('Administration browser phase: expired session');
     await signIn(page, admin, password);
     await visible(page, 'Sesión de administración');
     await sql('UPDATE "admin_session" SET expires_at = 0');
@@ -5440,6 +5635,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     const expired = await context.request.get(`${base}/v1/admin/me`);
     assert(expired.status() === 401, 'expired cookie is rejected');
     phase = 'expiry between authorization and identity';
+    console.info('Administration browser phase: expiry between authorization and identity');
     await signIn(page, admin, password);
     await visible(page, 'Sesión de administración');
     let identityReads = 0;
@@ -5455,6 +5651,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     assert(identityReads >= 2, 'identity read observes expiration after authorization');
     await page.unroute('**/v1/admin/me');
     phase = 'mobile layout';
+    console.info('Administration browser phase: mobile layout');
     await page.setViewportSize({ width: 360, height: 740 });
     await page.reload();
     await visible(page, 'Administración');
@@ -5499,11 +5696,14 @@ export async function runAdminBrowserTest(): Promise<void> {
       `narrow user detail fits viewport (${detailOverflow.offenders.join(',')})`,
     );
     phase = 'Administrator invitation browser acceptance';
+    console.info('Administration browser phase: Administrator invitation browser acceptance');
     await administratorInvitationAcceptance(page, base, browser, (value) => {
       phase = value;
     });
 
     phase = 'isolated Reader erasure browser fixture';
+
+    console.info('Administration browser phase: isolated Reader erasure browser fixture');
     await page.goto(`${base}/admin/users`);
     await visible(page, 'Usuarios');
     cookieHeader = (await context.cookies())
@@ -5518,16 +5718,15 @@ export async function runAdminBrowserTest(): Promise<void> {
     assert(registeredErasureReader.status === 201, 'erasure Reader fixture registers over HTTP');
     await registeredErasureReader.arrayBuffer();
     await sql(`UPDATE "user" SET email_verified = 1 WHERE email = '${erasureEmail}'`);
-    const erasureLogin = await http('/v1/auth/login', {
+    const erasureLogin = await http('/v1/auth/reader-session/login', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ email: erasureEmail, password }),
     });
     assert(erasureLogin.status === 200, 'erasure Reader fixture signs in over HTTP');
-    const erasureReaderCookie = erasureLogin.headers.get('set-cookie')?.split(';')[0];
-    assert(erasureReaderCookie !== undefined, 'erasure Reader session cookie is available');
+    const erasureReaderCookie = await readerAccessToken(erasureLogin);
     const erasureReaderMe = await http('/v1/me', {
-      headers: { cookie: erasureReaderCookie },
+      headers: { authorization: `Bearer ${erasureReaderCookie}` },
     });
     assert(erasureReaderMe.status === 200, 'erasure Reader fixture has an ordinary session');
     const erasureReader = (await erasureReaderMe.json()) as { id: string };
@@ -5575,6 +5774,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
     await page.getByRole('button', { name: 'Confirmar', exact: true }).click();
     phase = 'confirmed erasure returns to and refreshes inbox';
+    console.info('Administration browser phase: confirmed erasure returns to and refreshes inbox');
     await page.waitForURL((url) => url.pathname === '/admin/users/deletion-requests');
     const erasureSuccessNotice = page.getByText('El Reader se eliminó definitivamente.', {
       exact: true,

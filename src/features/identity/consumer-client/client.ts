@@ -4,6 +4,7 @@ import {
   clearStoredReaderState,
   invalidateStoredReaderState,
   loadStoredReaderState,
+  readerRenewalStorageKey,
   saveStoredReaderState,
   type ConsumerStorageScope,
   type KeyValueStorage,
@@ -227,9 +228,20 @@ function memoryStorage(): KeyValueStorage {
   };
 }
 
+const sharedMemoryRenewalStorage = memoryStorage();
+
 function browserStorage(globalRecord: Record<string, unknown>): KeyValueStorage | undefined {
   try {
     const candidate = globalRecord.localStorage;
+    return isStorage(candidate) ? candidate : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function browserSessionStorage(globalRecord: Record<string, unknown>): KeyValueStorage | undefined {
+  try {
+    const candidate = globalRecord.sessionStorage;
     return isStorage(candidate) ? candidate : undefined;
   } catch {
     return undefined;
@@ -283,6 +295,8 @@ function createConsumerClientInternal(options: ConsumerClientTestOptions): Consu
   };
   const source = crypto.randomUUID();
   const globalRecord = globalThis as Record<string, unknown>;
+  const renewalStorage = browserSessionStorage(globalRecord) ?? sharedMemoryRenewalStorage;
+  const renewalKey = readerRenewalStorageKey(scope);
   const storageCandidate = browserStorage(globalRecord);
   const storageProbeKey = `${authMutationLockKey(scope)}.probe.${source}`;
   const authMutationVersionStorage = supportsBrowserStorage(storageCandidate, storageProbeKey)
@@ -349,7 +363,27 @@ function createConsumerClientInternal(options: ConsumerClientTestOptions): Consu
       : 0;
   let sessionStatus: AuthoritativeSessionStatus = 'unknown';
   let renewal: Promise<ConsumerReaderState | null> | null = null;
+  let readerAccessToken: string | null = null;
+  let readerRefreshToken: string | null = (() => {
+    try {
+      return renewalStorage.getItem(renewalKey);
+    } catch {
+      return null;
+    }
+  })();
+  let pendingGoogleLoginVerifier: string | null = null;
+  let pendingGoogleLinkVerifier: string | null = null;
   const observers = new Set<(state: ConsumerReaderState | null) => void>();
+
+  const setReaderRefreshToken = (token: string | null): void => {
+    readerRefreshToken = token;
+    try {
+      if (token === null) renewalStorage.removeItem(renewalKey);
+      else renewalStorage.setItem(renewalKey, token);
+    } catch {
+      throw unsupportedBrowser();
+    }
+  };
 
   const readAuthMutationVersion = (): number => {
     if (authMutationVersionStorage === undefined) return 0;
@@ -497,16 +531,49 @@ function createConsumerClientInternal(options: ConsumerClientTestOptions): Consu
     }
   };
 
+  const renewAccessToken = async (): Promise<boolean> => {
+    try {
+      readerRefreshToken = renewalStorage.getItem(renewalKey) ?? readerRefreshToken;
+    } catch {
+      throw unsupportedBrowser();
+    }
+    if (readerRefreshToken === null) return false;
+    try {
+      const response = await api.POST('/v1/auth/reader-session/refresh', {
+        body: { refreshToken: readerRefreshToken },
+      });
+      if (response.data === undefined) return false;
+      readerAccessToken = response.data.accessToken;
+      setReaderRefreshToken(response.data.refreshToken);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   const issue = async (authMutationVersion?: number): Promise<ConsumerReaderState | null> => {
     const attemptGeneration = generation;
     const attemptAuthMutationVersion = authMutationVersion ?? readAuthMutationVersion();
+    if (readerAccessToken === null && !(await renewAccessToken())) return null;
     const request = async () =>
-      api.POST('/v1/auth/reader-state', { credentials: 'include' } as Record<string, unknown>);
+      api.POST('/v1/auth/reader-state', {
+        headers: { authorization: `Bearer ${readerAccessToken ?? ''}` },
+      });
     let response;
     try {
       response = await request();
     } catch {
       await sleep(retryDelayMs);
+      try {
+        response = await request();
+      } catch {
+        throw new ConsumerClientError(
+          'network-unavailable',
+          'Reader State service is unreachable.',
+        );
+      }
+    }
+    if (response.response.status === 401 && (await renewAccessToken())) {
       try {
         response = await request();
       } catch {
@@ -619,11 +686,13 @@ function createConsumerClientInternal(options: ConsumerClientTestOptions): Consu
     },
     beginGoogleLogin: async () => {
       try {
-        const response = await api.POST('/v1/auth/google/nonce', {
+        const response = await api.POST('/v1/auth/google/session/nonce', {
           body: {},
-          credentials: 'include',
         });
-        if (response.data !== undefined) return { nonce: response.data.nonce };
+        if (response.data !== undefined) {
+          pendingGoogleLoginVerifier = response.data.loginVerifier;
+          return { nonce: response.data.nonce };
+        }
         throw toClientError(response.error, response.response.status, 'starting Google sign-in');
       } catch (error) {
         if (error instanceof ConsumerClientError) throw error;
@@ -636,9 +705,11 @@ function createConsumerClientInternal(options: ConsumerClientTestOptions): Consu
         const attemptGeneration = generation;
         let response;
         try {
-          response = await api.POST('/v1/auth/google/login', {
-            body: { credential },
-            credentials: 'include',
+          if (pendingGoogleLoginVerifier === null) {
+            throw new ConsumerClientError('invalid-credentials', 'Start Google sign-in again.');
+          }
+          response = await api.POST('/v1/auth/google/session', {
+            body: { credential, loginVerifier: pendingGoogleLoginVerifier },
           });
         } catch {
           throw new ConsumerClientError('network-unavailable', 'Identity service is unreachable.');
@@ -646,6 +717,7 @@ function createConsumerClientInternal(options: ConsumerClientTestOptions): Consu
         if (response.data === undefined) {
           throw toClientError(response.error, response.response.status, 'signing in with Google');
         }
+        pendingGoogleLoginVerifier = null;
         if (response.data.kind === 'verification-required') {
           throw new ConsumerClientError(
             'google-email-verification-required',
@@ -664,6 +736,8 @@ function createConsumerClientInternal(options: ConsumerClientTestOptions): Consu
             'New accounts are not currently accepted. Sign in if you already have an account.',
           );
         }
+        readerAccessToken = response.data.accessToken;
+        setReaderRefreshToken(response.data.refreshToken);
         if (attemptGeneration !== generation) {
           throw new ConsumerClientError(
             'unauthenticated',
@@ -680,9 +754,13 @@ function createConsumerClientInternal(options: ConsumerClientTestOptions): Consu
       try {
         const response = await api.POST('/v1/auth/google/link/nonce', {
           body: {},
-          credentials: 'include',
+          headers:
+            readerAccessToken === null ? {} : { authorization: `Bearer ${readerAccessToken}` },
         });
-        if (response.data !== undefined) return { nonce: response.data.nonce };
+        if (response.data !== undefined) {
+          pendingGoogleLinkVerifier = response.data.linkVerifier;
+          return { nonce: response.data.nonce };
+        }
         throw toClientError(response.error, response.response.status, 'starting Google linking');
       } catch (error) {
         if (error instanceof ConsumerClientError) throw error;
@@ -694,9 +772,12 @@ function createConsumerClientInternal(options: ConsumerClientTestOptions): Consu
         const attemptGeneration = generation;
         let response;
         try {
+          if (pendingGoogleLinkVerifier === null || readerAccessToken === null) {
+            throw new ConsumerClientError('unauthenticated', 'Start Google linking again.');
+          }
           response = await api.POST('/v1/auth/google/link', {
-            body: { credential },
-            credentials: 'include',
+            body: { credential, linkVerifier: pendingGoogleLinkVerifier },
+            headers: { authorization: `Bearer ${readerAccessToken}` },
           });
         } catch {
           throw new ConsumerClientError('network-unavailable', 'Identity service is unreachable.');
@@ -712,6 +793,7 @@ function createConsumerClientInternal(options: ConsumerClientTestOptions): Consu
           }
           throw error;
         }
+        pendingGoogleLinkVerifier = null;
         if (
           attemptGeneration !== generation ||
           (authMutationVersion !== undefined && readAuthMutationVersion() !== authMutationVersion)
@@ -729,9 +811,8 @@ function createConsumerClientInternal(options: ConsumerClientTestOptions): Consu
         const attemptGeneration = generation;
         let response;
         try {
-          response = await api.POST('/v1/auth/login', {
+          response = await api.POST('/v1/auth/reader-session/login', {
             body: input,
-            credentials: 'include',
           });
         } catch {
           throw new ConsumerClientError('network-unavailable', 'Identity service is unreachable.');
@@ -739,6 +820,8 @@ function createConsumerClientInternal(options: ConsumerClientTestOptions): Consu
         if (response.data === undefined) {
           throw toClientError(response.error, response.response.status, 'signing in');
         }
+        readerAccessToken = response.data.accessToken;
+        setReaderRefreshToken(response.data.refreshToken);
         if (attemptGeneration !== generation) {
           throw new ConsumerClientError(
             'unauthenticated',
@@ -768,9 +851,25 @@ function createConsumerClientInternal(options: ConsumerClientTestOptions): Consu
         let revocationError: ConsumerClientError | undefined;
         try {
           try {
-            const response = await api.POST('/v1/auth/sign-out', {
-              credentials: 'include',
-            } as Record<string, unknown>);
+            const latestRefreshToken = renewalStorage.getItem(renewalKey) ?? readerRefreshToken;
+            let response =
+              latestRefreshToken === null
+                ? null
+                : await api.POST('/v1/auth/reader-session/logout', {
+                    body: { refreshToken: latestRefreshToken },
+                  });
+            const currentRefreshToken = renewalStorage.getItem(renewalKey);
+            if (
+              response !== null &&
+              response.response.status === 401 &&
+              currentRefreshToken !== null &&
+              currentRefreshToken !== latestRefreshToken
+            ) {
+              response = await api.POST('/v1/auth/reader-session/logout', {
+                body: { refreshToken: currentRefreshToken },
+              });
+            }
+            if (response === null) return;
             if (!response.response.ok) {
               throw new ConsumerClientError(
                 'logout-failed',
@@ -778,6 +877,8 @@ function createConsumerClientInternal(options: ConsumerClientTestOptions): Consu
                 response.response.status,
               );
             }
+            readerAccessToken = null;
+            setReaderRefreshToken(null);
           } catch (error) {
             if (error instanceof ConsumerClientError) throw error;
             throw new ConsumerClientError('logout-failed', 'Server sign-out failed.');

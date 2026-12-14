@@ -15,7 +15,7 @@ import { chromium, type Browser, type Page } from 'playwright-core';
 // different same-site origin using the exact credentialed-CORS contract. Two
 // distinct hostnames (mapped to loopback through Chromium's own resolver, not
 // `/etc/hosts`) are required: ports on a single hostname cannot prove the
-// service-only session cookie never reaches the editorial hostname.
+// Reader Bearer credentials stay in memory and never enter a service cookie.
 //
 // No API responses are mocked; the fixture database is a disposable mkdtemp
 // D1. Registration and email verification both run from the approved browser
@@ -136,6 +136,8 @@ interface AuthenticateResult {
   readonly hasRenewedToken: boolean;
   readonly jwksStatus: number;
   readonly hasScriptReadableSessionCookie: boolean;
+  readonly accessToken: string;
+  readonly refreshToken: string;
 }
 
 interface RevokeResult {
@@ -165,6 +167,7 @@ export async function runConsumerCorsBrowserTest(
   let phase = 'setup';
   try {
     phase = 'frontend origin';
+    console.info('Consumer CORS browser phase: frontend origin');
     frontend = await startFrontend();
     const address = frontend.address();
     assert(address !== null && typeof address !== 'string', 'frontend TCP address allocated');
@@ -269,6 +272,8 @@ export default {
     const password = 'Isolated-consumer-credential-41';
 
     phase = 'browser';
+
+    console.info('Consumer CORS browser phase: browser');
     const executablePath = [
       process.env.CHROME_PATH,
       '/usr/bin/google-chrome',
@@ -299,10 +304,14 @@ export default {
     page.setDefaultTimeout(15_000);
 
     phase = 'editorial origin document';
+
+    console.info('Consumer CORS browser phase: editorial origin document');
     const editorial = await page.goto(`${frontendBase}/`);
     assert(editorial !== null && editorial.status() === 200, 'editorial document served');
 
     phase = 'direct-browser registration';
+
+    console.info('Consumer CORS browser phase: direct-browser registration');
     const httpRegistration = await http('/v1/auth/register', {
       method: 'POST',
       headers: {
@@ -342,6 +351,8 @@ export default {
     assert(registered.registerStatus === 201, 'registration from the approved origin succeeds');
 
     phase = 'direct-browser verification';
+
+    console.info('Consumer CORS browser phase: direct-browser verification');
     const mailResponse = await http('/__fixture/verification-mail');
     const mail = (await mailResponse.json()) as { token?: unknown };
     assert(mailResponse.ok && typeof mail.token === 'string', 'verification mail captured');
@@ -365,6 +376,8 @@ export default {
     );
 
     phase = 'versioned no-name registration strictness';
+
+    console.info('Consumer CORS browser phase: versioned no-name registration strictness');
     const rejectedNameEmail = 'consumer-v2-name-rejected@example.com';
     const rejectedName = await page.evaluate<{
       readonly status: number;
@@ -398,7 +411,7 @@ export default {
     }>(
       `(async () => {
       const service = ${JSON.stringify(serviceBase)};
-      const response = await fetch(service + '/v1/auth/login', {
+      const response = await fetch(service + '/v1/auth/reader-session/login', {
         method: 'POST', credentials: 'include',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ email: ${JSON.stringify(rejectedNameEmail)}, password: ${JSON.stringify(password)} })
@@ -416,6 +429,10 @@ export default {
     );
 
     phase = 'versioned no-name registration from approved browser origin';
+
+    console.info(
+      'Consumer CORS browser phase: versioned no-name registration from approved browser origin',
+    );
     const versionedEmail = 'consumer-v2-browser@example.com';
     const versionedRegistration = await page.evaluate<VersionedRegisterResult>(`(async () => {
       const service = ${JSON.stringify(serviceBase)};
@@ -467,13 +484,15 @@ export default {
         method: 'POST', credentials: 'include', headers: json,
         body: JSON.stringify({ token: ${JSON.stringify(versionedMail.token)} })
       });
-      const login = await fetch(service + '/v1/auth/login', {
+      const login = await fetch(service + '/v1/auth/reader-session/login', {
         method: 'POST', credentials: 'include', headers: json,
         body: JSON.stringify({ email: ${JSON.stringify(versionedEmail)}, password: ${JSON.stringify(password)} })
       });
-      const me = await fetch(service + '/v1/me', { credentials: 'include' });
+      const credentials = await login.json();
+      const auth = { authorization: 'Bearer ' + credentials.accessToken };
+      const me = await fetch(service + '/v1/me', { headers: auth });
       const meBody = me.status === 200 ? await me.json() : null;
-      const details = await fetch(service + '/v1/account-details', { credentials: 'include' });
+      const details = await fetch(service + '/v1/account-details', { headers: auth });
       const detailsBody = details.status === 200 ? await details.json() : null;
       return {
         verifyStatus: verification.status,
@@ -484,7 +503,7 @@ export default {
         accountDetailsAreEmpty: !!detailsBody &&
           detailsBody.firstName === null && detailsBody.lastName === null &&
           detailsBody.birthDate === null && detailsBody.phone === null && detailsBody.image === null,
-        scriptReadableSessionCookie: document.cookie.includes('session_token')
+        scriptReadableSessionCookie: document.cookie.includes('session_token'),
       };
     })()`);
     assert(
@@ -499,40 +518,41 @@ export default {
       versionedLifecycle.accountDetailsStatus === 200 && versionedLifecycle.accountDetailsAreEmpty,
       'V2 registration invents no Account Details',
     );
-    assert(!versionedLifecycle.scriptReadableSessionCookie, 'V2 session remains HttpOnly');
-    const versionedServiceCookies = await context.cookies(`${serviceBase}/v1/me`);
-    const versionedSession = versionedServiceCookies.find((cookie) =>
-      cookie.name.includes('session_token'),
-    );
     assert(
-      versionedSession?.httpOnly &&
-        versionedSession.domain === 'service.rc.test' &&
-        versionedSession.path === '/v1' &&
-        !versionedSession.domain.startsWith('.'),
-      'V2 login keeps the Reader session cookie host-only and scoped to Reader endpoints',
+      !versionedLifecycle.scriptReadableSessionCookie,
+      'Reader login creates no browser cookie',
+    );
+    const versionedServiceCookies = await context.cookies(`${serviceBase}/v1/me`);
+    assert(
+      !versionedServiceCookies.some((cookie) => cookie.name.includes('session_token')),
+      'Reader login creates no service session cookie',
     );
 
     phase = 'direct-browser lifecycle';
+
+    console.info('Consumer CORS browser phase: direct-browser lifecycle');
     const authenticated = await page.evaluate<AuthenticateResult>(`(async () => {
       const service = ${JSON.stringify(serviceBase)};
       const email = ${JSON.stringify(email)};
       const password = ${JSON.stringify(password)};
       const json = { 'content-type': 'application/json' };
-      const login = await fetch(service + '/v1/auth/login', {
+      const login = await fetch(service + '/v1/auth/reader-session/login', {
         method: 'POST', credentials: 'include', headers: json,
         body: JSON.stringify({ email, password })
       });
       const loginStatus = login.status;
-      const me = await fetch(service + '/v1/me', { credentials: 'include' });
+      const credentials = await login.json();
+      const auth = { authorization: 'Bearer ' + credentials.accessToken };
+      const me = await fetch(service + '/v1/me', { headers: auth });
       const meStatus = me.status;
       const meBody = meStatus === 200 ? await me.json() : null;
       const token = await fetch(service + '/v1/auth/reader-state', {
-        method: 'POST', credentials: 'include', headers: json, body: '{}'
+        method: 'POST', headers: { ...json, ...auth }, body: '{}'
       });
       const tokenStatus = token.status;
       const tokenBody = tokenStatus === 200 ? await token.json() : null;
       const renewed = await fetch(service + '/v1/auth/reader-state', {
-        method: 'POST', credentials: 'include', headers: json, body: '{}'
+        method: 'POST', headers: { ...json, ...auth }, body: '{}'
       });
       const renewStatus = renewed.status;
       const renewBody = renewStatus === 200 ? await renewed.json() : null;
@@ -546,7 +566,9 @@ export default {
         renewStatus,
         hasRenewedToken: !!(renewBody && typeof renewBody.readerState === 'string'),
         jwksStatus,
-        hasScriptReadableSessionCookie: document.cookie.includes('session_token')
+        hasScriptReadableSessionCookie: document.cookie.includes('session_token'),
+        accessToken: credentials.accessToken,
+        refreshToken: credentials.refreshToken
       };
     })()`);
     assert(
@@ -563,35 +585,34 @@ export default {
     assert(authenticated.jwksStatus === 200, 'public JWKS readable across origins');
     assert(
       !authenticated.hasScriptReadableSessionCookie,
-      'service session cookie is not script-readable on the editorial origin',
+      'Reader access credential is not exposed through document.cookie',
     );
 
-    phase = 'service-cookie hostname isolation';
+    phase = 'Reader JWT cookie independence';
+
+    console.info('Consumer CORS browser phase: Reader JWT cookie independence');
     const serviceCookies = await context.cookies(`${serviceBase}/v1/me`);
     const session = serviceCookies.find((cookie) => cookie.name.includes('session_token'));
-    assert(session !== undefined, 'browser stores the service session cookie');
-    assert(session.httpOnly, 'service session cookie is HttpOnly');
-    assert(
-      session.domain === 'service.rc.test' && !session.domain.startsWith('.'),
-      'Reader session cookie is host-only to the service hostname',
-    );
-    assert(session.path === '/v1', 'Reader session cookie is scoped to the Reader API prefix');
+    assert(session === undefined, 'Reader Bearer login stores no service session cookie');
     const editorialCookies = await context.cookies(`${frontendBase}/`);
     assert(
       !editorialCookies.some((cookie) => cookie.name.includes('session_token')),
-      'editorial hostname never receives the service session cookie',
+      'browser Reader credentials remain outside the service cookie jar',
     );
 
     phase = 'sign-out revocation';
+
+    console.info('Consumer CORS browser phase: sign-out revocation');
     const revoked = await page.evaluate<RevokeResult>(`(async () => {
       const service = ${JSON.stringify(serviceBase)};
       const json = { 'content-type': 'application/json' };
-      const signOut = await fetch(service + '/v1/auth/sign-out', {
-        method: 'POST', credentials: 'include', headers: json, body: '{}'
+      const signOut = await fetch(service + '/v1/auth/reader-session/logout', {
+        method: 'POST', headers: json,
+        body: JSON.stringify({ refreshToken: ${JSON.stringify(authenticated.refreshToken)} })
       });
       const signOutStatus = signOut.status;
       const tokenAfter = await fetch(service + '/v1/auth/reader-state', {
-        method: 'POST', credentials: 'include', headers: json, body: '{}'
+        method: 'POST', headers: { ...json, authorization: 'Bearer ' + ${JSON.stringify(authenticated.accessToken)} }, body: '{}'
       });
       return { signOutStatus, tokenAfterStatus: tokenAfter.status };
     })()`);
@@ -599,6 +620,8 @@ export default {
     assert(revoked.tokenAfterStatus === 401, 'sign-out prevents further issuance');
 
     phase = 'hostile origin';
+
+    console.info('Consumer CORS browser phase: hostile origin');
     await page.goto(`${hostileBase}/`);
     const hostileV2Email = 'hostile-v2@example.com';
     const hostile = await page.evaluate<HostileResult>(`(async () => {
@@ -614,7 +637,7 @@ export default {
       }
       let login = 'resolved';
       try {
-        const response = await fetch(service + '/v1/auth/login', {
+        const response = await fetch(service + '/v1/auth/reader-session/login', {
           method: 'POST', credentials: 'include', headers: json, body: '{}'
         });
         await response.text();
@@ -656,7 +679,7 @@ export default {
       'V2 cookie mutation guard rejects the hostile Origin',
     );
     await hostileV2Request.arrayBuffer();
-    const hostileV2Login = await http('/v1/auth/login', {
+    const hostileV2Login = await http('/v1/auth/reader-session/login', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ email: hostileV2Email, password }),
@@ -669,7 +692,7 @@ export default {
 
     await context.close();
     console.log(
-      'Consumer CORS browser acceptance passed: direct credentialed register/verify/login/me/Reader-State refresh/jwks/sign-out across distinct same-site origins, host-only service cookie, hostile-origin rejection.',
+      'Consumer CORS browser acceptance passed: Reader Bearer login, /me, Reader State, logout, cookie independence and hostile-origin rejection across distinct same-site origins.',
     );
   } catch (cause) {
     if (diagnosticPage !== undefined && !diagnosticPage.isClosed()) {
@@ -700,9 +723,7 @@ export default {
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   runConsumerCorsBrowserTest().catch(() => {
-    console.error(
-      'Consumer CORS browser acceptance failed. Run the test harness for its bounded stage report.',
-    );
+    console.error('Consumer CORS browser acceptance failed; inspect the phase above.');
     process.exitCode = 1;
   });
 }

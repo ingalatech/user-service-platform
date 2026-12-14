@@ -36,6 +36,7 @@ export interface ReaderJwtSessionIdentity {
 export interface LiveReaderJwtSession extends ReaderJwtSessionIdentity {
   readonly email: string;
   readonly emailVerified: boolean;
+  readonly sessionExpiresAt: number;
 }
 
 async function signingKey(secret: string) {
@@ -240,6 +241,7 @@ export async function resolveLiveReaderJwtSession(input: {
             userId: row.userId,
             email: row.email,
             emailVerified: row.emailVerified === 1,
+            sessionExpiresAt: row.sessionExpiresAt,
           },
     );
 }

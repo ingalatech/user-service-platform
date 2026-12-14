@@ -1,6 +1,6 @@
 import { applyD1Migrations, env } from 'cloudflare:test';
 import type { D1Migration } from 'cloudflare:test';
-import { decodeJwt, generateKeyPair, SignJWT } from 'jose';
+import { createLocalJWKSet, decodeJwt, generateKeyPair, jwtVerify, SignJWT } from 'jose';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../app.js';
 import type { Env } from '../../env.js';
@@ -25,6 +25,11 @@ function testEnv(overrides: Partial<Env> = {}): Env {
     AUTH_REQUIRE_EMAIL_VERIFICATION: 'true',
     AUTH_GOOGLE_ENABLED: 'true',
     AUTH_GOOGLE_CLIENT_ID: clientId,
+    AUTH_GOOGLE_REDIRECT_ENABLED: 'true',
+    AUTH_GOOGLE_REDIRECT_URI: 'https://identity.fixture.test/v1/auth/google/callback',
+    AUTH_GOOGLE_CONSUMER_REDIRECTS: JSON.stringify({
+      [consumerOrigin]: `${consumerOrigin}/auth/complete`,
+    }),
     AUTH_CONSUMER_ORIGINS: consumerOrigin,
     BETTER_AUTH_SECRET: 'reader-jwt-test-auth-secret',
     ...overrides,
@@ -111,6 +116,106 @@ beforeEach(async () => {
 });
 
 describe('Reader JWT session over GIS', () => {
+  it('issues Reader State from a live Bearer session and rejects it after session revocation', async () => {
+    const { accessToken } = await loginReaderJwt();
+    const me = await app.request(
+      '/v1/me',
+      { headers: readerSessionHeaders(accessToken) },
+      testEnv(),
+    );
+    expect(me.status, await me.clone().text()).toBe(200);
+    const stateResponse = await app.request(
+      '/v1/auth/reader-state',
+      { method: 'POST', headers: readerSessionHeaders(accessToken), body: '{}' },
+      testEnv(),
+    );
+    expect(stateResponse.status, await stateResponse.clone().text()).toBe(200);
+    const issued = (await stateResponse.json()) as {
+      readonly readerState: string;
+      readonly expiresAt: number;
+    };
+    const jwksResponse = await app.request('/v1/auth/jwks', {}, testEnv());
+    expect(jwksResponse.status).toBe(200);
+    const jwks = (await jwksResponse.json()) as Parameters<typeof createLocalJWKSet>[0];
+    const verified = await jwtVerify(issued.readerState, createLocalJWKSet(jwks), {
+      issuer: 'https://local.user-service.internal',
+      audience: 'user-service-local-reader-state',
+    });
+    expect(verified.payload.sub).toBeTruthy();
+    expect(verified.payload.entitlements).toEqual([]);
+    expect(verified.payload.exp).toBe(issued.expiresAt);
+
+    await db.prepare('DELETE FROM session').run();
+    const revoked = await app.request(
+      '/v1/auth/reader-state',
+      { method: 'POST', headers: readerSessionHeaders(accessToken), body: '{}' },
+      testEnv(),
+    );
+    expect(revoked.status).toBe(401);
+  });
+
+  it('does not authorize a Reader request with a legacy session cookie alone', async () => {
+    const { accessToken } = await loginReaderJwt();
+    const legacyLogin = await createIdentityRuntime({
+      env: testEnv(),
+      requestUrl: 'http://localhost',
+    })
+      .authentication()
+      .api.issueGoogleReaderSession({
+        body: {
+          subject: 'google-reader-jwt-subject',
+          email: 'reader-jwt@gmail.com',
+          emailVerified: true,
+          hostedDomain: null,
+          sessionMode: 'cookie',
+        },
+        headers: consumerHeaders(),
+        asResponse: true,
+      });
+    expect(legacyLogin.status).toBe(200);
+    const readerCookie = legacyLogin.headers
+      .getSetCookie()
+      .find((cookie) => cookie.startsWith('rch-reader.session_token='))
+      ?.split(';', 1)[0];
+    if (readerCookie === undefined) throw new Error('Expected a legacy Reader session cookie.');
+
+    const me = await app.request('/v1/me', { headers: { cookie: readerCookie } }, testEnv());
+    expect(me.status).toBe(401);
+    expect(((await me.json()) as { readonly code: string }).code).toBe('unauthenticated');
+    const bearerMe = await app.request(
+      '/v1/me',
+      { headers: readerSessionHeaders(accessToken) },
+      testEnv(),
+    );
+    expect(bearerMe.status).toBe(200);
+  });
+
+  it.each([
+    '/v1/auth/login',
+    '/v1/auth/sign-out',
+    '/v1/auth/google/nonce',
+    '/v1/auth/google/login',
+    '/v1/auth/google/redirect',
+  ])('does not publish the retired Reader-cookie operation %s', async (path) => {
+    const response = await app.request(
+      path,
+      {
+        method: 'POST',
+        headers: consumerHeaders(),
+        body: JSON.stringify(
+          path.endsWith('/login')
+            ? { email: 'reader@example.com', password: 'Correct-horse-41' }
+            : path.endsWith('/redirect')
+              ? { verifier: 'a'.repeat(64) }
+              : {},
+        ),
+      },
+      testEnv(),
+    );
+    expect(response.status).toBe(404);
+    expect(response.headers.getSetCookie()).toEqual([]);
+  });
+
   it('issues a cookie-free Reader session that authorizes /v1/me with Bearer', async () => {
     const attempt = await startReaderJwtLogin();
     expect(attempt.response.status).toBe(200);
@@ -435,31 +540,22 @@ describe('Reader JWT session over GIS', () => {
   });
 
   it('does not fall back to cookies when an invalid Bearer token is presented', async () => {
-    await loginReaderJwt();
-    const legacyNonceResponse = await app.request(
-      '/v1/auth/google/nonce',
-      { method: 'POST', headers: consumerHeaders(), body: '{}' },
-      testEnv(),
-    );
-    expect(legacyNonceResponse.status).toBe(200);
-    const legacyNonce = (await legacyNonceResponse.json()) as { readonly nonce: string };
-    const browserBinding = legacyNonceResponse.headers
-      .getSetCookie()
-      .find((cookie) => cookie.startsWith('reader_google_login_browser='))
-      ?.split(';', 1)[0];
-    if (browserBinding === undefined) throw new Error('Expected legacy Google browser binding.');
-    const legacyLogin = await app.request(
-      '/v1/auth/google/login',
-      {
-        method: 'POST',
-        headers: {
-          ...Object.fromEntries(consumerHeaders()),
-          cookie: browserBinding,
+    const legacyLogin = await createIdentityRuntime({
+      env: testEnv(),
+      requestUrl: 'http://localhost',
+    })
+      .authentication()
+      .api.issueGoogleReaderSession({
+        body: {
+          subject: 'google-reader-jwt-subject',
+          email: 'reader-jwt@gmail.com',
+          emailVerified: true,
+          hostedDomain: null,
+          sessionMode: 'cookie',
         },
-        body: JSON.stringify({ credential: await signedGoogleCredential(legacyNonce.nonce) }),
-      },
-      testEnv(),
-    );
+        headers: consumerHeaders(),
+        asResponse: true,
+      });
     expect(legacyLogin.status).toBe(200);
     const readerCookie = legacyLogin.headers
       .getSetCookie()

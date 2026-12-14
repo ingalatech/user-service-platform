@@ -292,31 +292,15 @@ async function accountSession(
   runtime: IdentityRuntime,
   db: D1Database,
   headers: Headers,
-  allowBearer = false,
 ): Promise<PhotoSession | null> {
   try {
     const identity = await runtime.resolveSessionContext(headers);
     if (identity === null) return null;
-    if (headers.has('authorization')) {
-      if (!allowBearer) return null;
-      const user = await db
-        .prepare('SELECT image FROM "user" WHERE id = ?')
-        .bind(identity.user.id)
-        .first<{ readonly image: string | null }>();
-      return user === null ? null : { userId: identity.user.id, image: user.image };
-    }
-    const result = await runtime.authentication().api.getSession({
-      headers,
-      query: { disableCookieCache: true },
-    });
-    return result === null
-      ? null
-      : result.user.id !== identity.user.id
-        ? null
-        : {
-            userId: result.user.id,
-            image: typeof result.user.image === 'string' ? result.user.image : null,
-          };
+    const user = await db
+      .prepare('SELECT image FROM "user" WHERE id = ?')
+      .bind(identity.user.id)
+      .first<{ readonly image: string | null }>();
+    return user === null ? null : { userId: identity.user.id, image: user.image };
   } catch {
     return null;
   }
@@ -882,7 +866,7 @@ export function createAccountPhotoOperations(input: PhotoOperationsInput) {
     headers: Headers,
     reference: string,
   ): Promise<'available' | 'missing' | 'unauthenticated' | 'service-unavailable'> {
-    const session = await accountSession(input.runtime, input.db, headers, true);
+    const session = await accountSession(input.runtime, input.db, headers);
     if (session === null) return 'unauthenticated';
     const parsed = readPhotoReference(reference);
     if (parsed?.value !== session.image) return 'missing';
@@ -1012,7 +996,7 @@ export function createAccountPhotoOperations(input: PhotoOperationsInput) {
           'unauthenticated' | 'conflict' | 'service-unavailable' | 'photo-owner-required';
       }
   > {
-    const session = await accountSession(input.runtime, input.db, headers, true);
+    const session = await accountSession(input.runtime, input.db, headers);
     if (session === null) return { kind: 'unauthenticated' };
     const userId = targetUserId ?? session.userId;
     if (targetUserId !== undefined) {
@@ -1032,7 +1016,7 @@ export function createAccountPhotoOperations(input: PhotoOperationsInput) {
     try {
       let image: string | null;
       if (targetUserId === undefined) {
-        const current = await accountSession(input.runtime, input.db, headers, true);
+        const current = await accountSession(input.runtime, input.db, headers);
         if (current?.userId !== session.userId) return { kind: 'unauthenticated' };
         image = current.image;
       } else {

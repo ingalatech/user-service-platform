@@ -41,6 +41,7 @@ function testEnv(overrides: Partial<Env> = {}): Env {
 
 const mailer = new InMemoryAuthMailer();
 const app = createApp({ authMailer: mailer });
+const refreshTokens = new Map<string, string>();
 
 interface RequestInitLike {
   readonly cookie?: string | null;
@@ -51,7 +52,7 @@ interface RequestInitLike {
 function customHeaders(init: RequestInitLike): Record<string, string> {
   const headers: Record<string, string> = { ...(init.headers ?? {}) };
   if (init.cookie !== undefined && init.cookie !== null && init.cookie.length > 0) {
-    headers.cookie = init.cookie;
+    headers.authorization = `Bearer ${init.cookie}`;
   }
   return headers;
 }
@@ -81,13 +82,17 @@ async function options(
   return app.request(path, { method: 'OPTIONS', headers }, testEnv(overrides));
 }
 
-function sessionCookieFrom(res: Response): string | null {
-  const setCookie = res.headers.get('set-cookie');
-  if (setCookie === null) {
-    return null;
-  }
-  const pair = setCookie.split(';')[0];
-  return pair === undefined || pair.length === 0 ? null : pair.trim();
+async function readerAccessTokenFrom(res: Response): Promise<string | null> {
+  const credentials = (await res
+    .clone()
+    .json()
+    .catch(() => null)) as {
+    readonly accessToken?: string;
+    readonly refreshToken?: string;
+  } | null;
+  if (credentials?.accessToken === undefined || credentials.refreshToken === undefined) return null;
+  refreshTokens.set(credentials.accessToken, credentials.refreshToken);
+  return credentials.accessToken;
 }
 
 async function verificationToken(): Promise<string> {
@@ -127,16 +132,16 @@ async function registerVerifyLogin(email: string): Promise<string> {
   expect(verified.headers.get('access-control-allow-credentials')).toBe('true');
   expect(verified.headers.get('vary')).toContain('Origin');
   const login = await post(
-    '/v1/auth/login',
+    '/v1/auth/reader-session/login',
     { email, password: 'Correct-horse-41' },
     { headers: originHeaders, overrides: { AUTH_CONSUMER_ORIGINS: CONSUMER_ORIGIN } },
   );
   expect(login.status).toBe(200);
-  const cookie = sessionCookieFrom(login);
-  if (cookie === null) {
-    throw new Error('Expected a session cookie from login.');
+  const accessToken = await readerAccessTokenFrom(login);
+  if (accessToken === null) {
+    throw new Error('Expected Reader credentials from login.');
   }
-  return cookie;
+  return accessToken;
 }
 
 beforeAll(async () => {
@@ -474,7 +479,7 @@ describe('consumer CORS preflight', () => {
 
   it('answers an approved preflight without a session using a bounded cache', async () => {
     const res = await options(
-      '/v1/auth/login',
+      '/v1/auth/reader-session/login',
       {
         origin: CONSUMER_ORIGIN,
         'access-control-request-method': 'POST',
@@ -497,7 +502,7 @@ describe('consumer CORS preflight', () => {
 
   it('rejects preflights from unapproved origins and non-consumer methods/headers', async () => {
     const denied = await options(
-      '/v1/auth/login',
+      '/v1/auth/reader-session/login',
       { origin: 'https://evil.test', 'access-control-request-method': 'POST' },
       { AUTH_CONSUMER_ORIGINS: CONSUMER_ORIGIN },
     );
@@ -505,7 +510,7 @@ describe('consumer CORS preflight', () => {
     expect(denied.headers.get('access-control-allow-origin')).toBeNull();
 
     const badMethod = await options(
-      '/v1/auth/login',
+      '/v1/auth/reader-session/login',
       { origin: CONSUMER_ORIGIN, 'access-control-request-method': 'DELETE' },
       { AUTH_CONSUMER_ORIGINS: CONSUMER_ORIGIN },
     );
@@ -556,7 +561,13 @@ describe('direct-browser consumer lifecycle from a configured origin', () => {
     expect(jwks.headers.get('access-control-allow-origin')).toBe(CONSUMER_ORIGIN);
     expect(jwks.headers.get('cache-control')).toMatch(/public, max-age=/);
 
-    const signOut = await post('/v1/auth/sign-out', {}, { cookie, headers, overrides });
+    const refreshToken = refreshTokens.get(cookie);
+    expect(refreshToken).toBeDefined();
+    const signOut = await post(
+      '/v1/auth/reader-session/logout',
+      { refreshToken },
+      { headers, overrides },
+    );
     expect(signOut.status).toBe(200);
     expect(signOut.headers.get('access-control-allow-origin')).toBe(CONSUMER_ORIGIN);
 

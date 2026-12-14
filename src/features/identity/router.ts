@@ -94,12 +94,7 @@ import { resolveAuthSecret } from './secret.js';
 import type { JWTVerifyGetKey } from 'jose';
 import { createPasswordPolicyProblemDetails } from './problem.js';
 import { readEffectivePasswordPolicy } from './password-policy.js';
-import {
-  GOOGLE_LOGIN_BROWSER_COOKIE,
-  createGoogleLoginNonce,
-  completeGoogleLogin,
-  googleBrowserBindingCookie,
-} from './google-login.js';
+import { createGoogleLoginNonce, completeGoogleLogin } from './google-login.js';
 import {
   issueReaderJwtCredentials,
   revokeReaderJwtSession,
@@ -119,13 +114,7 @@ import {
   createGoogleRedirectAttempt,
   issueGoogleRedirectCode,
 } from './google-redirect-code.js';
-import {
-  GOOGLE_LINK_BROWSER_COOKIE,
-  clearGoogleLinkBrowserBindingCookie,
-  completeGoogleIdentityLink,
-  createGoogleLinkNonce,
-  googleLinkBrowserBindingCookie,
-} from './google-link.js';
+import { completeGoogleIdentityLink, createGoogleLinkNonce } from './google-link.js';
 import { authorizeFirstAdministratorWithServiceKey } from './service-key.js';
 import { createFirstAdministratorWithServiceKey } from './admin-first-administrator.js';
 import {
@@ -186,14 +175,11 @@ import {
   adminUsersRoute,
   adminVerifyEmailRoute,
   authConfigRoute,
-  googleLoginNonceRoute,
-  googleLoginRoute,
   googleReaderJwtNonceRoute,
   googleReaderJwtLoginRoute,
   readerJwtPasswordLoginRoute,
   readerJwtRefreshRoute,
   readerJwtLogoutRoute,
-  googleRedirectStartRoute,
   googleRedirectNavigationRoute,
   googleRedirectCallbackRoute,
   googleRedirectCodeExchangeRoute,
@@ -203,13 +189,11 @@ import {
   consumerJwksRoute,
   readerStateRoute,
   currentUserRoute,
-  loginRoute,
   registerRoute,
   registerWithoutNameRoute,
   requestPasswordResetRoute,
   requestVerificationRoute,
   resetPasswordRoute,
-  signOutRoute,
   updateAccountDetailsRoute,
   updateAdminUserAccountDetailsRoute,
   verifyEmailRoute,
@@ -506,14 +490,17 @@ function readerAccessProblem(
   }
 }
 
-// An Administrator endpoint never resolves a Reader cookie. It reports the
-// explicitly foreign realm as forbidden for the SPA's denied-session UX while
-// keeping anonymous and invalid Administrator credentials unauthenticated.
-function administratorSessionProblem(c: IdentityContext) {
-  const cookie = c.req.header('cookie') ?? '';
-  return /(?:^|;\s*)(?:__Secure-)?rch-reader\.session_token=/.test(cookie)
-    ? problem(c, 403, 'forbidden', 'Forbidden', 'Reader sessions cannot access Administration.')
-    : problem(c, 401, 'unauthenticated', 'Unauthenticated');
+// A valid live Reader Bearer identifies a foreign realm, but never grants
+// Administration access. Reader cookies, invalid tokens and revoked sessions
+// remain indistinguishable from unauthenticated requests.
+async function administratorSessionProblem(c: IdentityContext) {
+  const reader = await requestIdentityRuntime(c).resolveReaderBearerSession(
+    c.req.raw.headers,
+    c.get('requestId'),
+  );
+  return reader === null
+    ? problem(c, 401, 'unauthenticated', 'Unauthenticated')
+    : problem(c, 403, 'forbidden', 'Forbidden', 'Reader sessions cannot access Administration.');
 }
 
 function credentialProblem(c: IdentityContext, failure: CredentialFailure, cacheControl?: string) {
@@ -687,31 +674,13 @@ async function beginGoogleRedirect(input: {
   }
 }
 
-function cookieValue(headers: Headers, name: string): string | undefined {
-  const cookieHeader = headers.get('cookie');
-  if (cookieHeader === null) return undefined;
-  for (const part of cookieHeader.split(';')) {
-    const separator = part.indexOf('=');
-    if (separator < 0 || part.slice(0, separator).trim() !== name) continue;
-    return part.slice(separator + 1).trim();
-  }
-  return undefined;
-}
-
 async function readerSessionBinding(
   runtime: IdentityRuntime,
   headers: Headers,
   requestId: string,
 ): Promise<{ readonly readerId: string; readonly sessionId: string } | null> {
-  const context = await runtime.resolveSessionContext(headers, requestId);
-  if (context === null) return null;
-  const current = await runtime.authentication().api.getSession({
-    headers,
-    query: { disableCookieCache: true },
-  });
-  return current !== null && current.user.id === context.user.id
-    ? { readerId: context.user.id, sessionId: current.session.id }
-    : null;
+  const session = await runtime.resolveReaderBearerSession(headers, requestId);
+  return session === null ? null : { readerId: session.user.id, sessionId: session.sessionId };
 }
 
 // Identity feature router (vertical slice, ADR-0002). Contract-bearing
@@ -1402,19 +1371,6 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
       : c.json(result.value, 201);
   });
 
-  router.openapi(loginRoute, async (c) => {
-    const runtime = requestIdentityRuntime(c, override);
-    const rejected = guardCookieMutation(c, runtime);
-    if (rejected !== null) {
-      return rejected;
-    }
-    const credentialOperations = createCredentialOperations({ runtime, db: c.env.DB });
-    const result = await credentialOperations.login(c.req.valid('json'), c.req.raw.headers);
-    if (result.kind === 'failure') return credentialProblem(c, result.failure);
-    forwardSessionCookies(c, result.cookies);
-    return c.json(result.value, 200);
-  });
-
   router.openapi(readerJwtPasswordLoginRoute, async (c) => {
     const noStore = 'private, no-store';
     c.header('Cache-Control', noStore);
@@ -1551,25 +1507,6 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
     return c.json(session.user, 200);
   });
 
-  router.openapi(signOutRoute, async (c) => {
-    const runtime = requestIdentityRuntime(c, override);
-    const rejected = guardCookieMutation(c, runtime);
-    if (rejected !== null) {
-      return rejected;
-    }
-    const credentialOperations = createCredentialOperations({
-      runtime,
-      db: c.env.DB,
-    });
-    const result = await credentialOperations.signOut(c.req.raw.headers);
-    // Sign-out forwards clearing cookies even when the engine reports a
-    // recoverable failure.
-    forwardSessionCookies(c, result.cookies);
-    return result.kind === 'failure'
-      ? credentialProblem(c, result.failure)
-      : c.json(result.value, 200);
-  });
-
   // Reader State issue/refresh (spec #195, ticket #196, ADR-0013). The live
   // HttpOnly session is resolved authoritatively (expiry/revocation aware,
   // cookie cache bypassed) before any token handling; the same operation
@@ -1578,9 +1515,7 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
     const noStore = 'private, no-store';
     const runtime = requestIdentityRuntime(c, override);
     const rejected = guardCookieMutation(c, runtime, noStore);
-    if (rejected !== null) {
-      return rejected;
-    }
+    if (rejected !== null) return rejected;
     const result = await createReaderStateOperations(runtime).issue(
       c.req.raw.headers,
       c.get('requestId'),
@@ -1637,94 +1572,6 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
       200,
       { 'Cache-Control': 'no-store' },
     );
-  });
-
-  router.openapi(googleLoginNonceRoute, async (c) => {
-    c.header('Cache-Control', 'no-store');
-    const runtime = requestIdentityRuntime(c, override);
-    if (!runtime.authPolicy.googleLogin.enabled) {
-      return problem(c, 404, 'not-found', 'Not Found', undefined, 'no-store');
-    }
-    const rejected = guardCookieMutation(c, runtime, 'no-store');
-    if (rejected !== null) return rejected;
-    try {
-      const outcome = await createGoogleLoginNonce({
-        db: c.env.DB,
-        browserBinding: cookieValue(c.req.raw.headers, GOOGLE_LOGIN_BROWSER_COOKIE),
-      });
-      c.header(
-        'Set-Cookie',
-        googleBrowserBindingCookie(
-          outcome.browserBinding,
-          new URL(c.req.url).protocol === 'https:',
-        ),
-        { append: true },
-      );
-      return c.json(outcome.value, 200, { 'Cache-Control': 'no-store' });
-    } catch {
-      return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, 'no-store');
-    }
-  });
-
-  router.openapi(googleLoginRoute, async (c) => {
-    c.header('Cache-Control', 'no-store');
-    const runtime = requestIdentityRuntime(c, override);
-    const googleLogin = runtime.authPolicy.googleLogin;
-    if (!googleLogin.enabled) {
-      return problem(c, 404, 'not-found', 'Not Found', undefined, 'no-store');
-    }
-    const rejected = guardCookieMutation(c, runtime, 'no-store');
-    if (rejected !== null) return rejected;
-    const result = await completeGoogleLogin({
-      db: c.env.DB,
-      credential: c.req.valid('json').credential,
-      browserBinding: cookieValue(c.req.raw.headers, GOOGLE_LOGIN_BROWSER_COOKIE),
-      clientId: googleLogin.clientId,
-      ...(options.googleCredentialKeyResolver === undefined
-        ? {}
-        : { keyResolver: options.googleCredentialKeyResolver }),
-      headers: c.req.raw.headers,
-      issueReaderSession: async (credential, headers) => {
-        const response = await runtime.authentication().api.issueGoogleReaderSession({
-          body: {
-            subject: credential.subject,
-            email: credential.email,
-            emailVerified: credential.emailVerified,
-            hostedDomain: credential.hostedDomain,
-          },
-          headers,
-          asResponse: true,
-        });
-        const outcome = (await response
-          .clone()
-          .json()
-          .catch(() => null)) as { readonly kind?: string } | null;
-        if (response.ok && outcome?.kind === 'verification-required' && credential.email !== null) {
-          const delivery = await runtime.authentication().api.sendVerificationEmail({
-            body: { email: credential.email },
-            headers,
-            asResponse: true,
-          });
-          if (!delivery.ok) return new Response(null, { status: 500 });
-        }
-        return response;
-      },
-    });
-    if (result.kind === 'invalid-credential') {
-      return problem(c, 401, 'invalid-credentials', 'Unauthenticated', undefined, 'no-store');
-    }
-    if (result.kind === 'internal-error') {
-      return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, 'no-store');
-    }
-    forwardSessionCookies(c, result.cookies);
-    c.header(
-      'Set-Cookie',
-      `${GOOGLE_LOGIN_BROWSER_COOKIE}=; HttpOnly; SameSite=Lax; Path=/v1/auth/google; Max-Age=0${
-        new URL(c.req.url).protocol === 'https:' ? '; Secure' : ''
-      }`,
-      { append: true },
-    );
-    return c.json(result.value, 200, { 'Cache-Control': 'no-store' });
   });
 
   router.openapi(googleReaderJwtNonceRoute, async (c) => {
@@ -1887,34 +1734,6 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
     } catch {
       return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, noStore);
     }
-  });
-
-  router.openapi(googleRedirectStartRoute, async (c) => {
-    c.header('Cache-Control', 'no-store');
-    const runtime = requestIdentityRuntime(c, override, options.googleCredentialKeyResolver);
-    if (!runtime.authPolicy.googleRedirect.enabled) {
-      return problem(c, 404, 'not-found', 'Not Found', undefined, 'no-store');
-    }
-    const rejected = guardCookieMutation(c, runtime, 'no-store');
-    if (rejected !== null) return rejected;
-    const origin = c.req.header('origin');
-    if (origin === undefined || c.env.AUTH_GOOGLE_CLIENT_SECRET === undefined) {
-      return problem(c, 404, 'not-found', 'Not Found', undefined, 'no-store');
-    }
-    const result = await beginGoogleRedirect({
-      context: c,
-      runtime,
-      origin,
-      verifier: c.req.valid('json').verifier,
-    });
-    if (result.kind === 'forbidden')
-      return problem(c, 403, 'forbidden', 'Forbidden', undefined, 'no-store');
-    if (result.kind === 'internal-error') {
-      return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, 'no-store');
-    }
-    return c.json({ authorizationUrl: result.authorizationUrl }, 200, {
-      'Cache-Control': 'no-store',
-    });
   });
 
   router.openapi(googleRedirectNavigationRoute, async (c) => {
@@ -2148,15 +1967,9 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
     if (outcome.kind === 'internal-error') {
       return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, 'no-store');
     }
-    c.header(
-      'Set-Cookie',
-      googleLinkBrowserBindingCookie(
-        outcome.browserBinding,
-        new URL(c.req.url).protocol === 'https:',
-      ),
-      { append: true },
-    );
-    return c.json(outcome.value, 200, { 'Cache-Control': 'private, no-store' });
+    return c.json({ ...outcome.value, linkVerifier: outcome.browserBinding }, 200, {
+      'Cache-Control': 'private, no-store',
+    });
   });
 
   router.openapi(googleLinkRoute, async (c) => {
@@ -2180,7 +1993,7 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
     const result = await completeGoogleIdentityLink({
       db: c.env.DB,
       credential: c.req.valid('json').credential,
-      browserBinding: cookieValue(c.req.raw.headers, GOOGLE_LINK_BROWSER_COOKIE),
+      browserBinding: c.req.valid('json').linkVerifier,
       readerId: session.readerId,
       sessionId: session.sessionId,
       clientId: googleLogin.clientId,
@@ -2188,11 +2001,6 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
         ? {}
         : { keyResolver: options.googleCredentialKeyResolver }),
     });
-    c.header(
-      'Set-Cookie',
-      clearGoogleLinkBrowserBindingCookie(new URL(c.req.url).protocol === 'https:'),
-      { append: true },
-    );
     if (result.kind === 'invalid-credential') {
       return problem(c, 401, 'invalid-credentials', 'Unauthenticated', undefined, 'no-store');
     }

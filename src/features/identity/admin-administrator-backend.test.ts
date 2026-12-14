@@ -103,7 +103,7 @@ async function putWithCookie(
       method: 'PUT',
       headers: {
         'content-type': 'application/json',
-        ...(cookie === undefined ? {} : { cookie }),
+        ...(cookie === undefined ? {} : credentialHeaders(cookie)),
         ...headers,
       },
       body: JSON.stringify(body),
@@ -126,7 +126,7 @@ async function postWithCookie(
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        ...(cookie === undefined ? {} : { cookie }),
+        ...(cookie === undefined ? {} : credentialHeaders(cookie)),
         ...headers,
       },
       body: JSON.stringify(body),
@@ -137,7 +137,13 @@ async function postWithCookie(
 }
 
 async function getWithCookie(path: string, cookie: string): Promise<Response> {
-  return app.request(path, { headers: { cookie } }, testEnv(), executionContext);
+  return app.request(path, { headers: credentialHeaders(cookie) }, testEnv(), executionContext);
+}
+
+function credentialHeaders(credential: string): Record<string, string> {
+  return /^[\w-]+\.[\w-]+\.[\w-]+$/.test(credential)
+    ? { authorization: `Bearer ${credential}` }
+    : { cookie: credential };
 }
 
 function sessionCookieFrom(response: Response): string {
@@ -1776,11 +1782,13 @@ describe('Administrator verification and recovery message commands', () => {
         })
       ).status,
     ).toBe(200);
-    const readerLogin = await post('/v1/auth/login', {
+    const readerLogin = await post('/v1/auth/reader-session/login', {
       email: readerEmail,
       password: 'Correct-horse-41',
     });
-    const readerCookie = sessionCookieFrom(readerLogin);
+    const readerCookie = ((await readerLogin.json()) as { readonly accessToken?: string })
+      .accessToken;
+    if (readerCookie === undefined) throw new Error('Expected a Reader access token.');
     const route = '/v1/admin/administrators/not-found/email-verification/messages';
 
     const anonymous = await postWithCookie(route, {}, undefined, { 'idempotency-key': 'anon-key' });
@@ -1791,7 +1799,7 @@ describe('Administrator verification and recovery message commands', () => {
       {
         method: 'POST',
         headers: {
-          cookie: readerCookie,
+          authorization: `Bearer ${readerCookie}`,
           'content-type': 'application/json',
           'idempotency-key': 'reader-key',
         },

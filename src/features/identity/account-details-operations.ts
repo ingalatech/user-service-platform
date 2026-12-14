@@ -82,7 +82,7 @@ export function createAccountDetailsOperations(runtime: IdentityRuntime, db: D1D
           .prepare(`UPDATE "user" SET ${assignments.join(', ')} WHERE id = ?`)
           .bind(...values)
           .run();
-        return updated.meta.changes === 1
+        return updated.meta.changes >= 1
           ? { kind: 'success', cookies: [] }
           : { kind: 'unauthenticated' };
       } catch {

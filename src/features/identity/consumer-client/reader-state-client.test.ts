@@ -91,6 +91,7 @@ function transport() {
     count: (path: string) => counts.get(path) ?? 0,
     reset: () => {
       counts.clear();
+      authorizationHeaders.length = 0;
     },
     authorizationHeaders,
   };
@@ -257,7 +258,8 @@ describe('Reader State consumer client', () => {
     ]);
     expect(results.every((result) => result?.sessionStatus === 'authenticated')).toBe(true);
     expect(network.count('/v1/auth/reader-state')).toBe(1);
-    expect(network.authorizationHeaders).toEqual([]);
+    expect(network.authorizationHeaders.length).toBeGreaterThan(0);
+    expect(network.authorizationHeaders.every((value) => value.startsWith('Bearer '))).toBe(true);
   });
 
   it('discards malformed or altered storage without credentialed renewal', async () => {
@@ -392,13 +394,21 @@ describe('Reader State consumer client', () => {
       readerStateStore: storage,
       broadcast: null,
       fetchImpl: (input) => {
-        if (new URL((input as Request).url).pathname === '/v1/auth/sign-out') {
+        if (new URL((input as Request).url).pathname === '/v1/auth/reader-session/logout') {
           failClear = true;
           return Promise.resolve(new Response(null, { status: signOutStatus }));
         }
         return network.fetchImpl(input);
       },
     });
+
+    await client.register({
+      name: 'Ada',
+      email: 'logout@example.com',
+      password: 'Correct-horse-41',
+    });
+    await client.verifyEmail(await verificationToken());
+    await client.login({ email: 'logout@example.com', password: 'Correct-horse-41' });
 
     await expect(client.logout()).rejects.toMatchObject({ code: 'logout-failed' });
 
@@ -607,7 +617,10 @@ describe('Reader State consumer client', () => {
     });
     const delayedLoginFetch: typeof fetch = async (input) => {
       const response = await network.fetchImpl(input);
-      if (input instanceof Request && new URL(input.url).pathname === '/v1/auth/login') {
+      if (
+        input instanceof Request &&
+        new URL(input.url).pathname === '/v1/auth/reader-session/login'
+      ) {
         loginReady();
         await loginBlocked;
       }
@@ -767,7 +780,10 @@ describe('Reader State consumer client', () => {
       signOutReady = resolve;
     });
     const delayedSignOutFetch: typeof fetch = async (input) => {
-      if (input instanceof Request && new URL(input.url).pathname === '/v1/auth/sign-out') {
+      if (
+        input instanceof Request &&
+        new URL(input.url).pathname === '/v1/auth/reader-session/logout'
+      ) {
         signOutReady();
         await signOutBlocked;
       }

@@ -50,7 +50,7 @@ async function postWithCookie(
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        ...(cookie === undefined ? {} : { cookie }),
+        ...(cookie === undefined ? {} : credentialHeaders(cookie)),
         ...headers,
       },
       body: JSON.stringify(body),
@@ -62,7 +62,7 @@ async function postWithCookie(
 async function get(path: string, cookie?: string): Promise<Response> {
   return app.request(
     path,
-    { method: 'GET', headers: cookie === undefined ? {} : { cookie } },
+    { method: 'GET', headers: cookie === undefined ? {} : credentialHeaders(cookie) },
     testEnv(),
   );
 }
@@ -77,7 +77,7 @@ async function put(
     path,
     {
       method: 'PUT',
-      headers: { 'content-type': 'application/json', cookie, ...headers },
+      headers: { 'content-type': 'application/json', ...credentialHeaders(cookie), ...headers },
       body: JSON.stringify(body),
     },
     testEnv(),
@@ -88,6 +88,12 @@ function sessionCookieFrom(response: Response): string {
   const pair = response.headers.get('set-cookie')?.split(';')[0]?.trim();
   if (pair === undefined || pair.length === 0) throw new Error('Expected an Administrator cookie.');
   return pair;
+}
+
+function credentialHeaders(credential: string): Record<string, string> {
+  return /^[\w-]+\.[\w-]+\.[\w-]+$/.test(credential)
+    ? { authorization: `Bearer ${credential}` }
+    : { cookie: credential };
 }
 
 function verificationToken(): string {
@@ -155,9 +161,14 @@ async function verifiedReaderCookie(email: string): Promise<string> {
   expect(register.status).toBe(201);
   expect((await post('/v1/auth/request-verification', { email })).status).toBe(202);
   expect((await post('/v1/auth/verify-email', { token: verificationToken() })).status).toBe(200);
-  const login = await post('/v1/auth/login', { email, password: 'Correct-horse-43' });
+  const login = await post('/v1/auth/reader-session/login', {
+    email,
+    password: 'Correct-horse-43',
+  });
   expect(login.status).toBe(200);
-  return sessionCookieFrom(login);
+  const payload = (await login.json()) as { readonly accessToken?: string };
+  if (payload.accessToken === undefined) throw new Error('Expected a Reader access token.');
+  return payload.accessToken;
 }
 
 async function seedDisabledAdministrator(): Promise<{ createdAt: string; updatedAt: string }> {

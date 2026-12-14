@@ -27,12 +27,16 @@ function testEnv(overrides: Partial<Env> = {}): Env {
     AUTH_REGISTRATION_ENABLED: 'true',
     AUTH_EMAIL_PASSWORD_ENABLED: 'true',
     AUTH_REQUIRE_EMAIL_VERIFICATION: 'true',
+    AUTH_JWT_ISSUER: 'https://identity.example.test',
+    AUTH_READER_STATE_AUDIENCE: 'identity-reader-state',
+    AUTH_READER_STATE_TTL_SECONDS: '900',
     ...overrides,
   };
 }
 
 const mailer = new InMemoryAuthMailer();
 const app = createApp({ authMailer: mailer });
+const refreshTokens = new Map<string, string>();
 
 async function post(path: string, body: unknown, overrides: Partial<Env> = {}): Promise<Response> {
   return app.request(
@@ -52,37 +56,30 @@ async function get(
 ): Promise<Response> {
   const headers: Record<string, string> = {};
   if (init.cookie !== undefined && init.cookie !== null && init.cookie.length > 0) {
-    headers.cookie = init.cookie;
+    if (!init.cookie.includes('=') && init.cookie.split('.').length === 3)
+      headers.authorization = `Bearer ${init.cookie}`;
+    else headers.cookie = init.cookie;
   }
   return app.request(path, { method: 'GET', headers }, testEnv(init.overrides));
 }
 
-async function postWithCookie(
-  path: string,
-  body: unknown,
-  cookie: string | null,
-  overrides: Partial<Env> = {},
-): Promise<Response> {
-  const headers: Record<string, string> = { 'content-type': 'application/json' };
-  if (cookie !== null && cookie.length > 0) {
-    headers.cookie = cookie;
-  }
-  return app.request(
-    path,
-    { method: 'POST', headers, body: JSON.stringify(body) },
-    testEnv(overrides),
-  );
+async function sessionCredentialFrom(res: Response): Promise<string | null> {
+  const payload = (await res
+    .clone()
+    .json()
+    .catch(() => null)) as {
+    readonly accessToken?: string;
+    readonly refreshToken?: string;
+  } | null;
+  if (payload?.accessToken === undefined || payload.refreshToken === undefined) return null;
+  refreshTokens.set(payload.accessToken, payload.refreshToken);
+  return payload.accessToken;
 }
 
-// Extracts the cookie pair (`name=value`) from a Set-Cookie header so it can
-// be replayed as a Cookie header without coupling tests to cookie attributes.
-function sessionCookieFrom(res: Response): string | null {
-  const setCookie = res.headers.get('set-cookie');
-  if (setCookie === null) {
-    return null;
-  }
-  const pair = setCookie.split(';')[0];
-  return pair === undefined || pair.length === 0 ? null : pair.trim();
+async function logoutReader(accessToken: string): Promise<Response> {
+  const refreshToken = refreshTokens.get(accessToken);
+  if (refreshToken === undefined) throw new Error('Expected the Reader renewal credential.');
+  return post('/v1/auth/reader-session/logout', { refreshToken });
 }
 
 async function userCount(binding: Env['DB']): Promise<number> {
@@ -226,12 +223,12 @@ describe('effective password policy HTTP contract', () => {
     )
       .bind('{not-json')
       .run();
-    const login = await post('/v1/auth/login', {
+    const login = await post('/v1/auth/reader-session/login', {
       email: 'policy-independent@example.com',
       password: 'Correct-horse-41',
     });
     expect(login.status).toBe(200);
-    const cookie = sessionCookieFrom(login);
+    const cookie = await sessionCredentialFrom(login);
     expect(cookie).not.toBeNull();
     expect((await get('/v1/me', { cookie })).status).toBe(200);
   });
@@ -650,7 +647,7 @@ describe('POST /v1/auth/register', () => {
       disabled,
     );
     const loginRes = await post(
-      '/v1/auth/login',
+      '/v1/auth/reader-session/login',
       { email: 'noauth@example.com', password: 'Correct-horse-41' },
       disabled,
     );
@@ -693,7 +690,7 @@ describe('POST /v2/auth/register', () => {
     await waitForVerificationMessages(1);
     expect(mailer.sent[0]?.to).toBe(email);
 
-    const beforeVerification = await post('/v1/auth/login', {
+    const beforeVerification = await post('/v1/auth/reader-session/login', {
       email,
       password: 'Correct-horse-41',
     });
@@ -707,14 +704,17 @@ describe('POST /v2/auth/register', () => {
       token: await tokenFromLastMessage(),
     });
     expect(verified.status).toBe(200);
-    const login = await post('/v1/auth/login', { email, password: 'Correct-horse-41' });
+    const login = await post('/v1/auth/reader-session/login', {
+      email,
+      password: 'Correct-horse-41',
+    });
     expect(login.status).toBe(200);
-    const cookie = sessionCookieFrom(login);
+    const cookie = await sessionCredentialFrom(login);
     expect(cookie).not.toBeNull();
     const currentUser = await get('/v1/me', { cookie });
     expect(currentUser.status).toBe(200);
     expect(await currentUser.json()).toMatchObject({ email, emailVerified: true });
-    expect(login.headers.get('set-cookie')).not.toBeNull();
+    expect(await sessionCredentialFrom(login)).not.toBeNull();
   });
 
   it('rejects a public name and any unknown fields without creating an identity', async () => {
@@ -769,7 +769,7 @@ describe('verified-email login gate', () => {
       password: 'Correct-horse-41',
     });
 
-    const res = await post('/v1/auth/login', {
+    const res = await post('/v1/auth/reader-session/login', {
       email: 'alan@example.com',
       password: 'Correct-horse-41',
     });
@@ -796,18 +796,21 @@ describe('verified-email login gate', () => {
     const verified = (await verifyRes.json()) as { emailVerified: boolean };
     expect(verified.emailVerified).toBe(true);
 
-    const loginRes = await post('/v1/auth/login', {
+    const loginRes = await post('/v1/auth/reader-session/login', {
       email: 'alan@example.com',
       password: 'Correct-horse-41',
     });
     expect(loginRes.status).toBe(200);
-    const sessionCookie = loginRes.headers.get('set-cookie');
-    expect(sessionCookie).toContain('rch-reader.session_token');
+    const accessToken = await sessionCredentialFrom(loginRes);
+    expect(accessToken).not.toBeNull();
 
     const loginBody = JSON.stringify(await loginRes.json());
-    expect(loginBody).toContain('alan@example.com');
-    // Session material travels in the cookie, never in the JSON body.
+    expect(loginBody).not.toContain('alan@example.com');
+    // Credentials are returned as tokens, not as a cookie or identity profile.
     expect(loginBody).not.toContain('rch-reader.session_token');
+    const me = await get('/v1/me', { cookie: accessToken });
+    expect(me.status).toBe(200);
+    expect(await me.json()).toMatchObject({ email: 'alan@example.com', emailVerified: true });
   });
 
   it('fails safely on invalid verification tokens without leaking material', async () => {
@@ -836,7 +839,7 @@ describe('verified-email login gate', () => {
     expect(body.code).toBe('verification-invalid');
 
     // The account is still unverified, so login stays blocked.
-    const loginRes = await post('/v1/auth/login', {
+    const loginRes = await post('/v1/auth/reader-session/login', {
       email: 'expired@example.com',
       password: 'Correct-horse-41',
     });
@@ -851,11 +854,11 @@ describe('verified-email login gate', () => {
     });
     await post('/v1/auth/verify-email', { token: await tokenFromLastMessage() });
 
-    const wrongPassword = await post('/v1/auth/login', {
+    const wrongPassword = await post('/v1/auth/reader-session/login', {
       email: 'known@example.com',
       password: 'wrong-password-99',
     });
-    const unknownEmail = await post('/v1/auth/login', {
+    const unknownEmail = await post('/v1/auth/reader-session/login', {
       email: 'nobody@example.com',
       password: 'wrong-password-99',
     });
@@ -1213,14 +1216,13 @@ describe('GET /v1/me', () => {
       password: 'Correct-horse-41',
     });
     await post('/v1/auth/verify-email', { token: await tokenFromLastMessage() });
-    const loginRes = await post('/v1/auth/login', {
+    const loginRes = await post('/v1/auth/reader-session/login', {
       email: 'ada-me@example.com',
       password: 'Correct-horse-41',
     });
     expect(loginRes.status).toBe(200);
-    const cookie = sessionCookieFrom(loginRes);
+    const cookie = await sessionCredentialFrom(loginRes);
     expect(cookie).not.toBeNull();
-    expect(cookie ?? '').toContain('rch-reader.session_token=');
 
     const meRes = await get('/v1/me', { cookie });
     expect(meRes.status).toBe(200);
@@ -1264,7 +1266,7 @@ describe('GET /v1/me', () => {
   });
 });
 
-describe('POST /v1/auth/sign-out', () => {
+describe('Reader JWT session credentials', () => {
   it('invalidates the current session across the full register -> me -> sign-out path', async () => {
     await post('/v1/auth/register', {
       name: 'Grace Hopper',
@@ -1272,41 +1274,44 @@ describe('POST /v1/auth/sign-out', () => {
       password: 'Correct-horse-41',
     });
     await post('/v1/auth/verify-email', { token: await tokenFromLastMessage() });
-    const loginRes = await post('/v1/auth/login', {
+    const loginRes = await post('/v1/auth/reader-session/login', {
       email: 'grace-me@example.com',
       password: 'Correct-horse-41',
     });
-    const cookie = sessionCookieFrom(loginRes);
+    const cookie = await sessionCredentialFrom(loginRes);
     expect(cookie).not.toBeNull();
 
     const before = await get('/v1/me', { cookie });
     expect(before.status).toBe(200);
 
-    const signOutRes = await postWithCookie('/v1/auth/sign-out', {}, cookie);
+    const signOutRes = await logoutReader(cookie ?? '');
     expect(signOutRes.status).toBe(200);
-    expect(await signOutRes.json()).toEqual({ status: 'ok' });
+    expect(await signOutRes.json()).toEqual({ kind: 'signed-out' });
 
     const after = await get('/v1/me', { cookie });
     expect(after.status).toBe(401);
     expect(await after.json()).toMatchObject({ code: 'unauthenticated', status: 401 });
   });
 
-  it('sets security-appropriate session cookie attributes on sign-in', async () => {
+  it('returns Reader credentials without setting a session cookie', async () => {
     await post('/v1/auth/register', {
       name: 'Cookie Check',
       email: 'cookie@example.com',
       password: 'Correct-horse-41',
     });
     await post('/v1/auth/verify-email', { token: await tokenFromLastMessage() });
-    const loginRes = await post('/v1/auth/login', {
+    const loginRes = await post('/v1/auth/reader-session/login', {
       email: 'cookie@example.com',
       password: 'Correct-horse-41',
     });
 
-    const setCookie = loginRes.headers.get('set-cookie') ?? '';
-    expect(setCookie).toContain('rch-reader.session_token=');
-    expect(setCookie).toMatch(/httponly/i);
-    expect(setCookie).toMatch(/samesite/i);
+    const credentials = (await loginRes.json()) as {
+      readonly accessToken?: unknown;
+      readonly refreshToken?: unknown;
+    };
+    expect(typeof credentials.accessToken).toBe('string');
+    expect(typeof credentials.refreshToken).toBe('string');
+    expect(loginRes.headers.getSetCookie()).toEqual([]);
   });
 });
 
@@ -1463,12 +1468,12 @@ describe('password recovery', () => {
       password: 'Correct-horse-41',
     });
     await post('/v1/auth/verify-email', { token: await tokenFromLastMessage() });
-    const loginRes = await post('/v1/auth/login', {
+    const loginRes = await post('/v1/auth/reader-session/login', {
       email: 'rotate@example.com',
       password: 'Correct-horse-41',
     });
     expect(loginRes.status).toBe(200);
-    const cookie = sessionCookieFrom(loginRes);
+    const cookie = await sessionCredentialFrom(loginRes);
     expect(cookie).not.toBeNull();
     expect((await get('/v1/me', { cookie })).status).toBe(200);
     mailer.clear();
@@ -1500,19 +1505,19 @@ describe('password recovery', () => {
     expect(await after.json()).toMatchObject({ code: 'unauthenticated', status: 401 });
 
     // The old password no longer establishes a session; the new one does.
-    const oldLogin = await post('/v1/auth/login', {
+    const oldLogin = await post('/v1/auth/reader-session/login', {
       email: 'rotate@example.com',
       password: 'Correct-horse-41',
     });
     expect(oldLogin.status).toBe(401);
     expect(await oldLogin.json()).toMatchObject({ code: 'invalid-credentials', status: 401 });
 
-    const newLogin = await post('/v1/auth/login', {
+    const newLogin = await post('/v1/auth/reader-session/login', {
       email: 'rotate@example.com',
       password: 'Brand-new-horse-42',
     });
     expect(newLogin.status).toBe(200);
-    const newCookie = sessionCookieFrom(newLogin);
+    const newCookie = await sessionCredentialFrom(newLogin);
     expect(newCookie).not.toBeNull();
     const meRes = await get('/v1/me', { cookie: newCookie });
     expect(meRes.status).toBe(200);
@@ -1560,12 +1565,12 @@ describe('password recovery', () => {
     expect(JSON.parse(reuseRaw)).toMatchObject({ code: 'reset-invalid', status: 400 });
 
     // The first reset won; the reused action changed nothing further.
-    const staleLogin = await post('/v1/auth/login', {
+    const staleLogin = await post('/v1/auth/reader-session/login', {
       email: 'reset-safety@example.com',
       password: 'Another-horse-43',
     });
     expect(staleLogin.status).toBe(401);
-    const currentLogin = await post('/v1/auth/login', {
+    const currentLogin = await post('/v1/auth/reader-session/login', {
       email: 'reset-safety@example.com',
       password: 'Brand-new-horse-42',
     });
@@ -1599,7 +1604,7 @@ describe('password recovery', () => {
     expect(JSON.parse(raw)).toMatchObject({ code: 'reset-invalid', status: 400 });
 
     // The expired action rotated nothing: the original password still works.
-    const loginRes = await post('/v1/auth/login', {
+    const loginRes = await post('/v1/auth/reader-session/login', {
       email: 'expired-reset@example.com',
       password: 'Correct-horse-41',
     });
@@ -1625,11 +1630,11 @@ describe('password recovery', () => {
     const invalid = first.status === 400 ? first : second;
     expect(await invalid.json()).toMatchObject({ code: 'reset-invalid', status: 400 });
 
-    const firstLogin = await post('/v1/auth/login', {
+    const firstLogin = await post('/v1/auth/reader-session/login', {
       email: 'concurrent-reset@example.com',
       password: 'First-reset-horse-42',
     });
-    const secondLogin = await post('/v1/auth/login', {
+    const secondLogin = await post('/v1/auth/reader-session/login', {
       email: 'concurrent-reset@example.com',
       password: 'Second-reset-horse-43',
     });
@@ -1777,17 +1782,20 @@ describe('identity observability redaction', () => {
         password: 'Correct-horse-41',
       });
       const token = await tokenFromLastMessage();
-      await post('/v1/auth/login', { email: 'logs@example.com', password: 'Correct-horse-41' });
-      await post('/v1/auth/verify-email', { token });
-      const loginRes = await post('/v1/auth/login', {
+      await post('/v1/auth/reader-session/login', {
         email: 'logs@example.com',
         password: 'Correct-horse-41',
       });
-      const cookie = sessionCookieFrom(loginRes) ?? '';
-      captured.value = cookie.split('=')[1] ?? '';
+      await post('/v1/auth/verify-email', { token });
+      const loginRes = await post('/v1/auth/reader-session/login', {
+        email: 'logs@example.com',
+        password: 'Correct-horse-41',
+      });
+      const cookie = (await sessionCredentialFrom(loginRes)) ?? '';
+      captured.value = cookie;
       await get('/v1/me', { cookie });
       await get('/v1/me');
-      await postWithCookie('/v1/auth/sign-out', {}, cookie);
+      await logoutReader(cookie);
       await post('/v1/auth/verify-email', { token: 'not-a-real-token' });
     } finally {
       spy.mockRestore();
