@@ -113,7 +113,7 @@ function parseBooleanFlag(name: string, value: string): boolean {
   throw new Error(`Configuration error: ${name} must be "true" or "false".`);
 }
 
-function validateProfile(config: NonSecretProfile): void {
+function validateProfile(environment: ResolvedEnvironment, config: NonSecretProfile): void {
   parseBooleanFlag('AUTH_REGISTRATION_ENABLED', config.AUTH_REGISTRATION_ENABLED);
   parseBooleanFlag('AUTH_EMAIL_PASSWORD_ENABLED', config.AUTH_EMAIL_PASSWORD_ENABLED);
   parseBooleanFlag('AUTH_REQUIRE_EMAIL_VERIFICATION', config.AUTH_REQUIRE_EMAIL_VERIFICATION);
@@ -144,8 +144,15 @@ function validateProfile(config: NonSecretProfile): void {
     } catch {
       parsedRedirectUri = undefined;
     }
+    const secureRedirectUri = parsedRedirectUri?.protocol === 'https:';
+    const localLoopbackRedirectUri =
+      environment === 'local' &&
+      parsedRedirectUri !== undefined &&
+      isExplicitLoopbackHttpOrigin(parsedRedirectUri) &&
+      parsedRedirectUri.href === redirectUri;
     if (
-      parsedRedirectUri?.protocol !== 'https:' ||
+      parsedRedirectUri === undefined ||
+      (!secureRedirectUri && !localLoopbackRedirectUri) ||
       parsedRedirectUri.pathname !== '/v1/auth/google/callback' ||
       parsedRedirectUri.search !== '' ||
       parsedRedirectUri.hash !== '' ||
@@ -154,7 +161,7 @@ function validateProfile(config: NonSecretProfile): void {
       !/^\d+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(config.AUTH_GOOGLE_CLIENT_ID)
     ) {
       throw new Error(
-        'Configuration error: Google redirect OAuth requires an HTTPS redirect URI and client ID.',
+        'Configuration error: Google redirect OAuth requires an HTTPS redirect URI, or local loopback HTTP, and a valid client ID.',
       );
     }
     if (
@@ -383,7 +390,7 @@ export function resolveEffectiveConfig(input: ResolveEffectiveConfigInput): Effe
       }
     }
   }
-  validateProfile(merged);
+  validateProfile(environment, merged);
   return { environment, config: merged };
 }
 

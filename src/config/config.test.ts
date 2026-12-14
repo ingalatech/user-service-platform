@@ -405,14 +405,90 @@ describe('resolveEffectiveConfig', () => {
     ).toThrow(/registered Consumer Origin/);
   });
 
-  it('continues requiring HTTPS for Google callbacks even with loopback consumers', () => {
+  it('allows a localhost HTTP Google callback only in the local development environment', () => {
+    const local = {
+      AUTH_GOOGLE_REDIRECT_ENABLED: 'true',
+      AUTH_GOOGLE_CLIENT_ID: '1234567890-fixture.apps.googleusercontent.com',
+      AUTH_GOOGLE_REDIRECT_URI: 'http://localhost:8787/v1/auth/google/callback',
+      AUTH_GOOGLE_CONSUMER_REDIRECTS: JSON.stringify({
+        'http://localhost:4321': 'http://localhost:4321/auth/complete',
+      }),
+      AUTH_CONSUMER_ORIGINS: 'http://localhost:4321',
+    };
+
+    expect(() => resolveEffectiveConfig({ environment: 'local', runtime: local })).not.toThrow();
+    for (const environment of ['test', 'sandbox', 'production']) {
+      expect(() => resolveEffectiveConfig({ environment, runtime: local })).toThrow(
+        /HTTPS redirect URI/,
+      );
+    }
+  });
+
+  it.each(['sandbox', 'production'])(
+    'rejects a loopback HTTP Google callback in the compiled %s profile',
+    (environment) => {
+      const redirectUri = 'http://localhost:8787/v1/auth/google/callback';
+      const consumerOrigin = 'http://localhost:4321';
+      const compiledRemote = {
+        ...PRODUCTION_PROFILE,
+        ENVIRONMENT: environment,
+        AUTH_GOOGLE_REDIRECT_ENABLED: 'true',
+        AUTH_GOOGLE_CLIENT_ID: '1234567890-compiled.apps.googleusercontent.com',
+        AUTH_GOOGLE_REDIRECT_URI: redirectUri,
+        AUTH_GOOGLE_CONSUMER_REDIRECTS: JSON.stringify({
+          [consumerOrigin]: `${consumerOrigin}/auth/complete`,
+        }),
+        AUTH_CONSUMER_ORIGINS: consumerOrigin,
+      } satisfies NonSecretProfile;
+      expect(() =>
+        resolveEffectiveConfig({
+          compiledProfile: compiledRemote,
+          runtime: {
+            AUTH_GOOGLE_REDIRECT_URI: 'https://ignored.example.test/v1/auth/google/callback',
+          },
+        }),
+      ).toThrow(/HTTPS redirect URI/);
+    },
+  );
+
+  it.each(['localhost', '127.0.0.1', '[::1]'])(
+    'accepts the canonical loopback host %s for a local HTTP Google callback',
+    (host) => {
+      const redirectUri = `http://${host}:8787/v1/auth/google/callback`;
+      expect(() =>
+        resolveEffectiveConfig({
+          environment: 'local',
+          runtime: {
+            AUTH_GOOGLE_REDIRECT_ENABLED: 'true',
+            AUTH_GOOGLE_CLIENT_ID: '1234567890-fixture.apps.googleusercontent.com',
+            AUTH_GOOGLE_REDIRECT_URI: redirectUri,
+            AUTH_GOOGLE_CONSUMER_REDIRECTS: JSON.stringify({
+              'http://localhost:4321': 'http://localhost:4321/auth/complete',
+            }),
+            AUTH_CONSUMER_ORIGINS: 'http://localhost:4321',
+          },
+        }),
+      ).not.toThrow();
+    },
+  );
+
+  it.each([
+    ['remote HTTP host', 'http://identity.example.test:8787/v1/auth/google/callback'],
+    ['wrong callback path', 'http://localhost:8787/callback'],
+    ['query string', 'http://localhost:8787/v1/auth/google/callback?returnTo=x'],
+    ['fragment', 'http://localhost:8787/v1/auth/google/callback#fragment'],
+    ['credentials', 'http://user:pass@localhost:8787/v1/auth/google/callback'],
+    ['noncanonical loopback alias', 'http://localhost.:8787/v1/auth/google/callback'],
+    ['noncanonical hostname case', 'http://LOCALHOST:8787/v1/auth/google/callback'],
+    ['noncanonical default port', 'http://localhost:80/v1/auth/google/callback'],
+  ])('rejects local HTTP Google callback with %s', (_label, redirectUri) => {
     expect(() =>
       resolveEffectiveConfig({
-        environment: 'test',
+        environment: 'local',
         runtime: {
           AUTH_GOOGLE_REDIRECT_ENABLED: 'true',
           AUTH_GOOGLE_CLIENT_ID: '1234567890-fixture.apps.googleusercontent.com',
-          AUTH_GOOGLE_REDIRECT_URI: 'http://localhost:8787/v1/auth/google/callback',
+          AUTH_GOOGLE_REDIRECT_URI: redirectUri,
           AUTH_GOOGLE_CONSUMER_REDIRECTS: JSON.stringify({
             'http://localhost:4321': 'http://localhost:4321/auth/complete',
           }),

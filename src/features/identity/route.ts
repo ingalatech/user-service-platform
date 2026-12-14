@@ -908,7 +908,7 @@ export const googleRedirectCallbackRoute = createRoute({
   operationId: 'completeGoogleReaderRedirectLogin',
   summary: 'Complete Google Reader OAuth redirect login',
   description:
-    'Consumes the browser-bound OAuth attempt and redirects only to its registered Consumer completion URL.',
+    'Consumes the browser-bound OAuth attempt and redirects only to its registered Consumer completion URL. The optional Google hd callback parameter is ignored for identity authorization; verified ID-token claims remain authoritative.',
   tags: ['identity'],
   request: {
     query: z
@@ -921,6 +921,9 @@ export const googleRedirectCallbackRoute = createRoute({
         authuser: z.string().max(32).optional(),
         prompt: z.string().max(128).optional(),
         iss: z.string().max(128).optional(),
+        hd: z.string().max(253).optional().openapi({
+          description: 'Optional Google callback hint; not used to authorize identity.',
+        }),
       })
       .strict(),
   },

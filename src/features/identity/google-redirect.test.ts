@@ -88,13 +88,19 @@ beforeEach(async () => {
     redeemedCodes.add(code);
     if (code === 'invalid-id-token') return Response.json({ id_token: 'not-an-id-token' });
     const identity =
-      code === 'redirect-auto-link'
-        ? { subject: 'redirect-auto-link-subject', email: 'eligible.reader@gmail.com' }
-        : code === 'registration-disabled'
-          ? { subject: 'closed-registration-subject', email: 'closed.registration@gmail.com' }
-          : code === 'shared-gis-identity'
-            ? { subject: 'shared-gis-google-subject', email: 'shared.gis.reader@gmail.com' }
-            : { subject: 'google-redirect-subject', email: 'reader@gmail.com' };
+      code === 'local-http-hd'
+        ? {
+            subject: 'local-http-workspace-subject',
+            email: 'reader@workspace.example',
+            hostedDomain: 'workspace.example',
+          }
+        : code === 'redirect-auto-link'
+          ? { subject: 'redirect-auto-link-subject', email: 'eligible.reader@gmail.com' }
+          : code === 'registration-disabled'
+            ? { subject: 'closed-registration-subject', email: 'closed.registration@gmail.com' }
+            : code === 'shared-gis-identity'
+              ? { subject: 'shared-gis-google-subject', email: 'shared.gis.reader@gmail.com' }
+              : { subject: 'google-redirect-subject', email: 'reader@gmail.com' };
     const idToken = await signedGoogleIdToken({
       nonce: code === 'wrong-nonce' ? 'unmatched-nonce' : activeNonce,
       ...identity,
@@ -119,10 +125,16 @@ async function signedGoogleIdToken(input: {
   readonly nonce: string;
   readonly subject: string;
   readonly email: string;
+  readonly hostedDomain?: string;
   readonly audience?: string;
 }): Promise<string> {
   const now = Math.floor(Date.now() / 1_000);
-  return new SignJWT({ nonce: input.nonce, email: input.email, email_verified: true })
+  return new SignJWT({
+    nonce: input.nonce,
+    email: input.email,
+    email_verified: true,
+    ...(input.hostedDomain === undefined ? {} : { hd: input.hostedDomain }),
+  })
     .setProtectedHeader({ alg: 'RS256', kid: 'fixture' })
     .setIssuer('https://accounts.google.com')
     .setAudience(input.audience ?? clientId)
@@ -328,6 +340,73 @@ describe('Google web redirect login', () => {
     expect((await redeem(consumerOrigin, '0'.repeat(64))).status).toBe(401);
     expect((await redeem('https://other.fixture.test', attempt.verifier)).status).toBe(403);
     expect((await redeem(consumerOrigin, attempt.verifier)).status).toBe(200);
+  });
+
+  it('completes a loopback HTTP callback and trusts only the verified ID-token hd claim', async () => {
+    const localConsumerOrigin = 'http://localhost:4321';
+    const localServiceOrigin = 'http://localhost:8787';
+    const verifier = 'e'.repeat(64);
+    const overrides: Partial<Env> = {
+      ENVIRONMENT: 'local',
+      AUTH_GOOGLE_REDIRECT_URI: `${localServiceOrigin}/v1/auth/google/callback`,
+      AUTH_GOOGLE_CONSUMER_REDIRECTS: JSON.stringify({
+        [localConsumerOrigin]: `${localConsumerOrigin}/auth/complete`,
+      }),
+      AUTH_CONSUMER_ORIGINS: localConsumerOrigin,
+    };
+    const start = await app.request(
+      `${localServiceOrigin}/v1/auth/google/redirect`,
+      {
+        method: 'POST',
+        headers: { origin: localConsumerOrigin, 'content-type': 'application/json' },
+        body: JSON.stringify({ verifier }),
+      },
+      testEnv(overrides),
+    );
+    expect(start.status).toBe(200);
+    expect(start.headers.get('access-control-allow-origin')).toBe(localConsumerOrigin);
+    const authorizationUrl = new URL(
+      ((await start.json()) as { readonly authorizationUrl: string }).authorizationUrl,
+    );
+    expect(authorizationUrl.searchParams.get('redirect_uri')).toBe(
+      `${localServiceOrigin}/v1/auth/google/callback`,
+    );
+    const state = authorizationUrl.searchParams.get('state');
+    expect(state).not.toBeNull();
+    activeNonce = authorizationUrl.searchParams.get('nonce') ?? '';
+    const stateCookie = start.headers
+      .getSetCookie()
+      .find((cookie) => /(?:__Secure-)?rch-reader\.oauth_state=/.test(cookie));
+    expect(stateCookie).toMatch(/SameSite=Lax/i);
+    expect(stateCookie).not.toMatch(/Secure/i);
+
+    const callbackUrl = new URL(`${localServiceOrigin}/v1/auth/google/callback`);
+    callbackUrl.searchParams.set('state', state ?? '');
+    callbackUrl.searchParams.set('code', 'local-http-hd');
+    callbackUrl.searchParams.set('hd', 'attacker.example');
+    const callback = await app.request(
+      callbackUrl.toString(),
+      { headers: { cookie: cookieValue(start) } },
+      testEnv(overrides),
+    );
+    expect(callback.status).toBe(302);
+    const completion = new URL(callback.headers.get('location') ?? '');
+    expect(completion.origin + completion.pathname).toBe(`${localConsumerOrigin}/auth/complete`);
+    expect(completion.searchParams.get('google_login')).toBe('authenticated');
+    const code = completion.searchParams.get('code');
+    expect(code).toMatch(/^[a-f0-9]{64}$/);
+
+    const exchange = await app.request(
+      `${localServiceOrigin}/v1/auth/google/redirect/exchange`,
+      {
+        method: 'POST',
+        headers: { origin: localConsumerOrigin, 'content-type': 'application/json' },
+        body: JSON.stringify({ code, verifier }),
+      },
+      testEnv(overrides),
+    );
+    expect(exchange.status).toBe(200);
+    expect(exchange.headers.get('access-control-allow-origin')).toBe(localConsumerOrigin);
   });
 
   it('exchanges a real redirect code from the registered localhost origin only', async () => {
