@@ -871,6 +871,212 @@ describe('verified-email login gate', () => {
   });
 });
 
+describe('POST /v1/auth/reader-session/login', () => {
+  it('returns cookie-free Reader JWT credentials for a verified email/password identity', async () => {
+    const email = 'reader-password-jwt@example.com';
+    const password = 'Correct-horse-41';
+    expect(
+      (
+        await post('/v1/auth/register', {
+          name: 'Reader Password JWT',
+          email,
+          password,
+        })
+      ).status,
+    ).toBe(201);
+    expect(
+      (
+        await post('/v1/auth/verify-email', {
+          token: await tokenFromLastMessage(),
+        })
+      ).status,
+    ).toBe(200);
+
+    const origin = 'http://localhost:4173';
+    const response = await app.request(
+      '/v1/auth/reader-session/login',
+      {
+        method: 'POST',
+        headers: { origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      },
+      testEnv({ AUTH_CONSUMER_ORIGINS: origin }),
+    );
+
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect(response.headers.get('access-control-allow-origin')).toBe(origin);
+    expect(response.headers.get('vary')).toContain('Origin');
+    expect(response.headers.get('cache-control')).toContain('no-store');
+    expect(response.headers.getSetCookie()).toEqual([]);
+    const credentials = (await response.json()) as {
+      accessToken: string;
+      accessTokenExpiresInSeconds: number;
+      refreshToken: string;
+      refreshTokenExpiresAt: number;
+    };
+    expect(credentials.accessToken).toContain('.');
+    expect(credentials.accessTokenExpiresInSeconds).toBeGreaterThan(0);
+    expect(credentials.accessTokenExpiresInSeconds).toBeLessThanOrEqual(300);
+    expect(credentials.refreshToken).toMatch(/^[a-f0-9]{64}$/);
+    expect(credentials.refreshTokenExpiresAt).toBeGreaterThan(Math.floor(Date.now() / 1_000));
+    const bearerHeaders = {
+      origin,
+      authorization: `Bearer ${credentials.accessToken}`,
+    };
+    const readerEnv = testEnv({ AUTH_CONSUMER_ORIGINS: origin });
+    const me = await app.request('/v1/me', { headers: bearerHeaders }, readerEnv);
+    expect(me.status).toBe(200);
+    expect(await me.json()).toMatchObject({ email, realm: 'reader' });
+    const details = await app.request('/v1/account-details', { headers: bearerHeaders }, readerEnv);
+    expect(details.status).toBe(200);
+    const updated = await app.request(
+      '/v1/account-details',
+      {
+        method: 'PATCH',
+        headers: { ...bearerHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({ firstName: 'Reader', lastName: 'Password' }),
+      },
+      readerEnv,
+    );
+    expect(updated.status).toBe(204);
+
+    const refresh = await app.request(
+      '/v1/auth/reader-session/refresh',
+      {
+        method: 'POST',
+        headers: { origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ refreshToken: credentials.refreshToken }),
+      },
+      readerEnv,
+    );
+    expect(refresh.status).toBe(200);
+    expect(refresh.headers.getSetCookie()).toEqual([]);
+    expect(refresh.headers.get('cache-control')).toContain('no-store');
+    const renewed = (await refresh.json()) as { accessToken: string; refreshToken: string };
+    expect(
+      (
+        await app.request(
+          '/v1/auth/reader-session/logout',
+          {
+            method: 'POST',
+            headers: { origin, 'content-type': 'application/json' },
+            body: JSON.stringify({ refreshToken: renewed.refreshToken }),
+          },
+          readerEnv,
+        )
+      ).status,
+    ).toBe(200);
+    const revokedMe = await app.request(
+      '/v1/me',
+      { headers: { origin, authorization: `Bearer ${renewed.accessToken}` } },
+      readerEnv,
+    );
+    expect(revokedMe.status).toBe(401);
+    const revokedRefresh = await app.request(
+      '/v1/auth/reader-session/refresh',
+      {
+        method: 'POST',
+        headers: { origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ refreshToken: renewed.refreshToken }),
+      },
+      readerEnv,
+    );
+    expect(revokedRefresh.status).toBe(401);
+  });
+
+  it('uses the existing invalid-credential and email-verification failures without cookies', async () => {
+    const invalid = await post('/v1/auth/reader-session/login', {
+      email: 'missing-reader@example.com',
+      password: 'Correct-horse-41',
+    });
+    expect(invalid.status).toBe(401);
+    expect(await invalid.json()).toMatchObject({ code: 'invalid-credentials' });
+    expect(invalid.headers.get('cache-control')).toContain('no-store');
+    expect(invalid.headers.getSetCookie()).toEqual([]);
+
+    const email = 'unverified-reader-password@example.com';
+    await post('/v1/auth/register', {
+      name: 'Unverified Reader',
+      email,
+      password: 'Correct-horse-41',
+    });
+    const unverified = await post('/v1/auth/reader-session/login', {
+      email,
+      password: 'Correct-horse-41',
+    });
+    expect(unverified.status).toBe(403);
+    expect(await unverified.json()).toMatchObject({ code: 'email-verification-required' });
+    expect(unverified.headers.get('cache-control')).toContain('no-store');
+    expect(unverified.headers.getSetCookie()).toEqual([]);
+
+    const disabled = await post(
+      '/v1/auth/reader-session/login',
+      { email, password: 'Correct-horse-41' },
+      { AUTH_EMAIL_PASSWORD_ENABLED: 'false' },
+    );
+    expect(disabled.status).toBe(403);
+    expect(await disabled.json()).toMatchObject({ code: 'email-password-disabled' });
+    expect(disabled.headers.get('cache-control')).toContain('no-store');
+    expect(disabled.headers.getSetCookie()).toEqual([]);
+  });
+
+  it('does not issue a Reader JWT for a Reader whose access state is disabled', async () => {
+    const email = 'disabled-reader-password@example.com';
+    const password = 'Correct-horse-41';
+    await post('/v1/auth/register', { name: 'Disabled Reader', email, password });
+    await post('/v1/auth/verify-email', { token: await tokenFromLastMessage() });
+    await workerEnv.DB.prepare(
+      `INSERT INTO reader_access_state (user_id, state, revision, mutation_token, updated_at)
+       SELECT id, 'disabled', 1, NULL, ? FROM "user" WHERE email = ?`,
+    )
+      .bind(Math.floor(Date.now() / 1_000), email)
+      .run();
+
+    const response = await post('/v1/auth/reader-session/login', { email, password });
+    expect(response.status).toBe(401);
+    expect(await response.json()).toMatchObject({ code: 'invalid-credentials' });
+    expect(response.headers.get('cache-control')).toContain('no-store');
+    expect(response.headers.getSetCookie()).toEqual([]);
+  });
+
+  it('preflights only an exact registered HTTP localhost origin', async () => {
+    const origin = 'http://localhost:4173';
+    const response = await app.request(
+      '/v1/auth/reader-session/login',
+      {
+        method: 'OPTIONS',
+        headers: {
+          origin,
+          'access-control-request-method': 'POST',
+          'access-control-request-headers': 'content-type',
+        },
+      },
+      testEnv({ AUTH_CONSUMER_ORIGINS: origin }),
+    );
+    expect(response.status).toBe(204);
+    expect(response.headers.get('access-control-allow-origin')).toBe(origin);
+    expect(response.headers.get('access-control-allow-methods')?.toUpperCase()).toContain('POST');
+    expect(response.headers.get('vary')).toContain('Origin');
+  });
+
+  it('does not grant CORS or authenticate an unregistered Origin', async () => {
+    const origin = 'http://localhost:4174';
+    const response = await app.request(
+      '/v1/auth/reader-session/login',
+      {
+        method: 'POST',
+        headers: { origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'reader@example.com', password: 'Correct-horse-41' }),
+      },
+      testEnv({ AUTH_CONSUMER_ORIGINS: 'http://localhost:4173' }),
+    );
+    expect(response.status).toBe(403);
+    expect(response.headers.get('access-control-allow-origin')).toBeNull();
+    expect(response.headers.get('cache-control')).toContain('no-store');
+    expect(response.headers.getSetCookie()).toEqual([]);
+  });
+});
+
 describe('POST /v1/auth/request-verification', () => {
   it('invalidates a superseded token and consumes the latest token once', async () => {
     await post('/v1/auth/register', {

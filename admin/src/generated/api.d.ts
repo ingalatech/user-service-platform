@@ -233,6 +233,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/auth/reader-session/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Establish a Reader JWT session with email and password
+         * @description Authenticates a verified Reader using the existing email/password policy and returns the same short-lived Bearer JWT and opaque renewal credential as other Reader JWT login methods, without setting a cookie.
+         */
+        post: operations["loginReaderWithPasswordJwtSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/verify-email": {
         parameters: {
             query?: never;
@@ -1637,6 +1657,14 @@ export interface components {
             /** @example Correct-horse-41 */
             password: string;
         };
+        ReaderJwtCredentials: {
+            accessToken: string;
+            accessTokenExpiresInSeconds: number;
+            /** @example aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa */
+            refreshToken: string;
+            /** @description Unix timestamp in seconds, bounded by the authoritative Reader session expiry. */
+            refreshTokenExpiresAt: number;
+        };
         VerifyEmailResult: {
             /**
              * @example true
@@ -1869,14 +1897,6 @@ export interface components {
         };
         GoogleRedirectStartRequest: {
             verifier: string;
-        };
-        ReaderJwtCredentials: {
-            accessToken: string;
-            accessTokenExpiresInSeconds: number;
-            /** @example aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa */
-            refreshToken: string;
-            /** @description Unix timestamp in seconds, bounded by the authoritative Reader session expiry. */
-            refreshTokenExpiresAt: number;
         };
         GoogleRedirectCodeExchangeRequest: {
             code: string;
@@ -3209,6 +3229,39 @@ export interface operations {
                 };
             };
             /** @description Authentication failure as RFC 9457 Problem Details. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["IdentityProblemDetails"];
+                };
+            };
+        };
+    };
+    loginReaderWithPasswordJwtSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["LoginRequest"];
+            };
+        };
+        responses: {
+            /** @description Reader JWT session credentials. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderJwtCredentials"];
+                };
+            };
+            /** @description Invalid credentials, unverified email or Reader session failure. */
             default: {
                 headers: {
                     [name: string]: unknown;
