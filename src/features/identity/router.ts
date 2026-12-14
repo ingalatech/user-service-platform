@@ -190,6 +190,7 @@ import {
   googleLoginRoute,
   googleReaderJwtNonceRoute,
   googleReaderJwtLoginRoute,
+  readerJwtPasswordLoginRoute,
   readerJwtRefreshRoute,
   readerJwtLogoutRoute,
   googleRedirectStartRoute,
@@ -518,7 +519,14 @@ function administratorSessionProblem(c: IdentityContext) {
 function credentialProblem(c: IdentityContext, failure: CredentialFailure, cacheControl?: string) {
   switch (failure.kind) {
     case 'email-password-disabled':
-      return problem(c, 403, 'email-password-disabled', 'Email authentication is disabled');
+      return problem(
+        c,
+        403,
+        'email-password-disabled',
+        'Email authentication is disabled',
+        undefined,
+        cacheControl,
+      );
     case 'registration-disabled':
       return problem(
         c,
@@ -526,6 +534,7 @@ function credentialProblem(c: IdentityContext, failure: CredentialFailure, cache
         'registration-disabled',
         'Registration is disabled',
         'Registration is disabled.',
+        cacheControl,
       );
     case 'password-policy-violation':
       return c.json(createPasswordPolicyProblemDetails(failure, new URL(c.req.url).pathname), 400, {
@@ -539,11 +548,19 @@ function credentialProblem(c: IdentityContext, failure: CredentialFailure, cache
         'email-verification-required',
         'Email verification required',
         'Verify the email address before signing in.',
+        cacheControl,
       );
     case 'invalid-credentials':
-      return problem(c, 401, 'invalid-credentials', 'Invalid credentials');
+      return problem(c, 401, 'invalid-credentials', 'Invalid credentials', undefined, cacheControl);
     case 'administrator-disabled':
-      return problem(c, 403, 'administrator-disabled', 'Administrator disabled');
+      return problem(
+        c,
+        403,
+        'administrator-disabled',
+        'Administrator disabled',
+        undefined,
+        cacheControl,
+      );
     case 'verification-invalid':
       return problem(
         c,
@@ -551,6 +568,7 @@ function credentialProblem(c: IdentityContext, failure: CredentialFailure, cache
         'verification-invalid',
         'Invalid or expired verification',
         'The verification action is invalid or has expired.',
+        cacheControl,
       );
     case 'reset-invalid':
       return problem(
@@ -559,9 +577,10 @@ function credentialProblem(c: IdentityContext, failure: CredentialFailure, cache
         'reset-invalid',
         'Invalid or expired password reset',
         'The password-reset action is invalid or has expired.',
+        cacheControl,
       );
     case 'bad-request':
-      return problem(c, 400, 'bad-request', 'Bad Request');
+      return problem(c, 400, 'bad-request', 'Bad Request', undefined, cacheControl);
     case 'internal-error':
       return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, cacheControl);
     case 'service-unavailable':
@@ -1394,6 +1413,47 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
     if (result.kind === 'failure') return credentialProblem(c, result.failure);
     forwardSessionCookies(c, result.cookies);
     return c.json(result.value, 200);
+  });
+
+  router.openapi(readerJwtPasswordLoginRoute, async (c) => {
+    const noStore = 'private, no-store';
+    c.header('Cache-Control', noStore);
+    const runtime = requestIdentityRuntime(c, override);
+    const rejected = guardCookieMutation(c, runtime, noStore);
+    if (rejected !== null) return rejected;
+
+    const operations = createCredentialOperations({ runtime, db: c.env.DB });
+    const login = await operations.login(c.req.valid('json'), c.req.raw.headers);
+    if (login.kind === 'failure') return credentialProblem(c, login.failure, noStore);
+
+    try {
+      // Reuse Better Auth's normal email/password verification and its
+      // authoritative Reader session. The internal cookie is only a bridge
+      // between the existing login operation and session lookup; it is never
+      // forwarded to the consumer.
+      const cookie = login.cookies
+        .map((value) => value.split(';', 1)[0]?.trim())
+        .filter((value): value is string => value !== undefined && value.length > 0)
+        .join('; ');
+      const session = await runtime.authentication().api.getSession({
+        headers: new Headers({ cookie }),
+        query: { disableCookieCache: true },
+      });
+      if (session?.user.id !== login.value.id) {
+        return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, noStore);
+      }
+      const credentials = await issueReaderJwtCredentials({
+        db: c.env.DB,
+        identity: { sessionId: session.session.id, userId: session.user.id },
+        config: runtime.readerJwtConfig(),
+      });
+      if (credentials === null) {
+        return problem(c, 401, 'invalid-credentials', 'Invalid credentials', undefined, noStore);
+      }
+      return c.json(credentials, 200, { 'Cache-Control': noStore });
+    } catch {
+      return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, noStore);
+    }
   });
 
   router.openapi(verifyEmailRoute, async (c) => {

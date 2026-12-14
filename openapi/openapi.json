@@ -699,6 +699,38 @@
           "password"
         ]
       },
+      "ReaderJwtCredentials": {
+        "type": "object",
+        "properties": {
+          "accessToken": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "accessTokenExpiresInSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300
+          },
+          "refreshToken": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "example": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "refreshTokenExpiresAt": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "description": "Unix timestamp in seconds, bounded by the authoritative Reader session expiry."
+          }
+        },
+        "required": [
+          "accessToken",
+          "accessTokenExpiresInSeconds",
+          "refreshToken",
+          "refreshTokenExpiresAt"
+        ],
+        "additionalProperties": false
+      },
       "VerifyEmailResult": {
         "type": "object",
         "properties": {
@@ -1411,38 +1443,6 @@
         },
         "required": [
           "verifier"
-        ],
-        "additionalProperties": false
-      },
-      "ReaderJwtCredentials": {
-        "type": "object",
-        "properties": {
-          "accessToken": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 4096
-          },
-          "accessTokenExpiresInSeconds": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 300
-          },
-          "refreshToken": {
-            "type": "string",
-            "pattern": "^[a-f0-9]{64}$",
-            "example": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-          },
-          "refreshTokenExpiresAt": {
-            "type": "integer",
-            "exclusiveMinimum": 0,
-            "description": "Unix timestamp in seconds, bounded by the authoritative Reader session expiry."
-          }
-        },
-        "required": [
-          "accessToken",
-          "accessTokenExpiresInSeconds",
-          "refreshToken",
-          "refreshTokenExpiresAt"
         ],
         "additionalProperties": false
       },
@@ -4746,6 +4746,47 @@
           },
           "default": {
             "description": "Authentication failure as RFC 9457 Problem Details.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/reader-session/login": {
+      "post": {
+        "operationId": "loginReaderWithPasswordJwtSession",
+        "summary": "Establish a Reader JWT session with email and password",
+        "description": "Authenticates a verified Reader using the existing email/password policy and returns the same short-lived Bearer JWT and opaque renewal credential as other Reader JWT login methods, without setting a cookie.",
+        "tags": [
+          "identity"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Reader JWT session credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReaderJwtCredentials"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid credentials, unverified email or Reader session failure.",
             "content": {
               "application/problem+json": {
                 "schema": {

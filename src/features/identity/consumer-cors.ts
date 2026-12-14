@@ -81,6 +81,7 @@ export const CONSUMER_CORS_PATHS = [
   '/auth/google/login',
   '/auth/google/session/nonce',
   '/auth/google/session',
+  '/auth/reader-session/login',
   '/auth/reader-session/refresh',
   '/auth/reader-session/logout',
   '/auth/google/link/nonce',

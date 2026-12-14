@@ -840,6 +840,26 @@ export const googleReaderJwtLoginRoute = createRoute({
   },
 });
 
+export const readerJwtPasswordLoginRoute = createRoute({
+  method: 'post',
+  path: '/auth/reader-session/login',
+  operationId: 'loginReaderWithPasswordJwtSession',
+  summary: 'Establish a Reader JWT session with email and password',
+  description:
+    'Authenticates a verified Reader using the existing email/password policy and returns the same short-lived Bearer JWT and opaque renewal credential as other Reader JWT login methods, without setting a cookie.',
+  tags: ['identity'],
+  request: {
+    body: { content: { 'application/json': { schema: LoginRequestSchema } } },
+  },
+  responses: {
+    200: {
+      content: { 'application/json': { schema: ReaderJwtCredentialsSchema } },
+      description: 'Reader JWT session credentials.',
+    },
+    ...problemResponses('Invalid credentials, unverified email or Reader session failure.'),
+  },
+});
+
 export const readerJwtRefreshRoute = createRoute({
   method: 'post',
   path: '/auth/reader-session/refresh',
