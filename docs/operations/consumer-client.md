@@ -101,3 +101,37 @@ Reader State drives editorial presentation only. It never authenticates User
 Service, administration, account APIs or a receiving backend. Access Tokens,
 resource profiles, backend verifier examples, OAuth, introspection and API
 calls are deferred to #197/#198.
+
+## Custom Google OAuth navigation
+
+The custom Google button uses the service's top-level navigation contract;
+Google Identity Services (GIS) remains a separate, unchanged login path. Generate
+a cryptographically random 32-byte PKCE verifier in the consumer, retain it in
+tab-scoped storage until completion, and submit it in a same-tab HTML form:
+
+```html
+<form method="post" action="https://identity.example/v1/auth/google/redirect/navigation">
+  <input type="hidden" name="verifier" value="<64 lowercase hex characters>" />
+  <button type="submit">Continue with Google</button>
+</form>
+```
+
+The browser sends the exact `Origin`; the service rejects absent, `null`, or
+unregistered origins and does not accept a return URL. It creates the existing
+browser-bound OAuth attempt, sets its short-lived HttpOnly `SameSite=Lax`
+cookie, and responds with a `303` to Google's authorization endpoint. The
+service callback and its state/nonce/PKCE checks are unchanged. Google returns
+to the fixed service callback; on success the service redirects only to the
+consumer's exact configured completion URL with a short-lived, one-use service
+code (never Google's code or a JWT).
+
+At that completion URL, read the code from the query, retrieve the retained
+verifier, and `POST` both as JSON to
+`/v1/auth/google/redirect/exchange`. Store the returned Reader credentials
+according to the consumer's credential policy, then remove the verifier and
+replace the completion URL to remove the one-use code from browser history.
+The exchange is CORS-enabled for exact registered origins and requires no
+cross-site cookie. Do not place the verifier in the form action, query string,
+or any other URL. The legacy JSON `POST /v1/auth/google/redirect` remains
+available for compatible callers; it returns the authorization URL rather
+than performing a browser navigation.

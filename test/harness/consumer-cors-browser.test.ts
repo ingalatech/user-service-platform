@@ -3,6 +3,7 @@ import {
   runConsumerCorsBrowserTest,
   startFrontend,
 } from '../../scripts/consumer-cors-browser-test.js';
+import { runGoogleRedirectNavigationBrowserTest } from '../../scripts/google-redirect-navigation-browser-test.js';
 
 it('keeps the dynamically selected frontend port bound', async () => {
   const server = await startFrontend();
@@ -34,4 +35,8 @@ it('keeps the dynamically selected frontend port bound', async () => {
 // cannot prove host isolation.
 it('authenticates directly from an approved browser origin with a host-only service session', async () => {
   await runConsumerCorsBrowserTest();
+}, 240_000);
+
+it('completes Google OAuth from a cross-site top-level navigation with third-party cookies blocked', async () => {
+  await runGoogleRedirectNavigationBrowserTest();
 }, 240_000);

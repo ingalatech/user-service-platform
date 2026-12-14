@@ -573,6 +573,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/auth/google/redirect/navigation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Google Reader login through a browser navigation
+         * @description Accepts a top-level form POST from an exact registered Consumer Origin, sets the temporary OAuth state cookie, and redirects to Google. The client-held verifier is accepted only in the form body.
+         */
+        post: operations["startGoogleReaderRedirectNavigation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/google/callback": {
         parameters: {
             query?: never;
@@ -3757,6 +3777,37 @@ export interface operations {
                 };
             };
             /** @description Google redirect login is disabled or the Consumer Origin is not registered. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["IdentityProblemDetails"];
+                };
+            };
+        };
+    };
+    startGoogleReaderRedirectNavigation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/x-www-form-urlencoded": components["schemas"]["GoogleRedirectStartRequest"];
+            };
+        };
+        responses: {
+            /** @description Redirect to the Google authorization endpoint. */
+            303: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Google redirect login is disabled or the exact Consumer Origin is not registered. */
             default: {
                 headers: {
                     [name: string]: unknown;

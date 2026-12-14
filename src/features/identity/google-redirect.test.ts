@@ -289,6 +289,76 @@ describe('Google web redirect login', () => {
     });
   });
 
+  it('starts OAuth by form navigation only for the exact registered consumer origin', async () => {
+    const verifier = 'f'.repeat(64);
+    const submit = (origin: string | undefined) => {
+      const headers = new Headers({ 'content-type': 'application/x-www-form-urlencoded' });
+      if (origin !== undefined) headers.set('origin', origin);
+      headers.set('sec-fetch-site', 'cross-site');
+      return app.request(
+        'https://identity.fixture.test/v1/auth/google/redirect/navigation',
+        {
+          method: 'POST',
+          headers,
+          body: new URLSearchParams({ verifier }).toString(),
+        },
+        testEnv(),
+      );
+    };
+
+    for (const origin of ['https://other.fixture.test', 'null', undefined]) {
+      const denied = await submit(origin);
+      expect(denied.status).toBe(403);
+      expect(denied.headers.get('access-control-allow-origin')).toBeNull();
+      expect(denied.headers.getSetCookie()).toEqual([]);
+      expect(
+        await db.prepare('SELECT COUNT(*) AS total FROM google_redirect_code').first(),
+      ).toMatchObject({ total: 0 });
+    }
+
+    const invalidShape = await app.request(
+      'https://identity.fixture.test/v1/auth/google/redirect/navigation?verifier=' + verifier,
+      {
+        method: 'POST',
+        headers: { origin: consumerOrigin, 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ verifier, return_to: 'https://attacker.example/' }).toString(),
+      },
+      testEnv(),
+    );
+    expect(invalidShape.status).toBe(400);
+    expect(invalidShape.headers.getSetCookie()).toEqual([]);
+    expect(
+      await db.prepare('SELECT COUNT(*) AS total FROM google_redirect_code').first(),
+    ).toMatchObject({ total: 0 });
+
+    const started = await submit(consumerOrigin);
+    expect(started.status).toBe(303);
+    expect(started.headers.get('access-control-allow-origin')).toBe(consumerOrigin);
+    expect(started.headers.get('access-control-allow-credentials')).toBe('true');
+    expect(started.headers.get('cache-control')).toContain('no-store');
+    expect(started.headers.get('referrer-policy')).toBe('no-referrer');
+    const authorizationUrl = new URL(started.headers.get('location') ?? '');
+    expect(authorizationUrl.origin).toBe('https://accounts.google.com');
+    expect(authorizationUrl.searchParams.has('code_verifier')).toBe(false);
+    expect(authorizationUrl.searchParams.has('verifier')).toBe(false);
+    expect(started.headers.getSetCookie().join('\n')).toMatch(/SameSite=Lax/i);
+    expect(started.headers.getSetCookie().join('\n')).toMatch(/Secure/i);
+    expect(
+      await db.prepare('SELECT COUNT(*) AS total FROM google_redirect_code').first(),
+    ).toMatchObject({ total: 1 });
+
+    const legacyJson = await app.request(
+      'https://identity.fixture.test/v1/auth/google/redirect',
+      {
+        method: 'POST',
+        headers: { origin: consumerOrigin, 'content-type': 'application/json' },
+        body: JSON.stringify({ verifier }),
+      },
+      testEnv(),
+    );
+    expect(legacyJson.status).toBe(200);
+  });
+
   it('stores the verifier digest with OAuth state, never the verifier itself', async () => {
     const start = await app.request(
       'https://identity.fixture.test/v1/auth/google/redirect',
