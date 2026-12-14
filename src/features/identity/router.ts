@@ -193,6 +193,7 @@ import {
   readerJwtRefreshRoute,
   readerJwtLogoutRoute,
   googleRedirectStartRoute,
+  googleRedirectNavigationRoute,
   googleRedirectCallbackRoute,
   googleRedirectCodeExchangeRoute,
   googleLinkNonceRoute,
@@ -613,6 +614,57 @@ function forwardSessionCookies(c: IdentityContext, cookies: readonly string[]): 
 function forwardResponseCookies(c: IdentityContext, response: Response): void {
   for (const cookie of response.headers.getSetCookie()) {
     c.header('Set-Cookie', cookie, { append: true });
+  }
+}
+
+async function beginGoogleRedirect(input: {
+  readonly context: IdentityContext;
+  readonly runtime: IdentityRuntime;
+  readonly origin: string;
+  readonly verifier: string;
+}): Promise<
+  | { readonly kind: 'started'; readonly authorizationUrl: string }
+  | { readonly kind: 'forbidden' }
+  | { readonly kind: 'internal-error' }
+> {
+  try {
+    const effective = resolveEffectiveConfig({
+      environment: input.context.env.ENVIRONMENT,
+      runtime: { ...input.context.env },
+    });
+    const completionUrl = googleRedirectCompletionUrl(
+      effective.config.AUTH_GOOGLE_CONSUMER_REDIRECTS,
+      input.origin,
+    );
+    if (completionUrl === null) return { kind: 'forbidden' };
+
+    const response = await input.runtime.authentication().api.beginGoogleRedirectOAuth({
+      body: { callbackURL: completionUrl },
+      headers: input.context.req.raw.headers,
+      asResponse: true,
+    });
+    forwardResponseCookies(input.context, response);
+    if (!response.ok) return { kind: 'internal-error' };
+
+    const payload: unknown = await response.json().catch(() => null);
+    const parsed = GoogleRedirectAuthorizationResultSchema.safeParse(payload);
+    if (!parsed.success) return { kind: 'internal-error' };
+    const authorization = new URL(parsed.data.authorizationUrl);
+    const state = authorization.searchParams.get('state');
+    if (
+      state === null ||
+      !(await createGoogleRedirectAttempt({
+        db: input.context.env.DB,
+        state,
+        consumerOrigin: input.origin,
+        verifier: input.verifier,
+      }))
+    ) {
+      return { kind: 'internal-error' };
+    }
+    return { kind: 'started', authorizationUrl: parsed.data.authorizationUrl };
+  } catch {
+    return { kind: 'internal-error' };
   }
 }
 
@@ -1789,49 +1841,51 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
     if (origin === undefined || c.env.AUTH_GOOGLE_CLIENT_SECRET === undefined) {
       return problem(c, 404, 'not-found', 'Not Found', undefined, 'no-store');
     }
-    try {
-      const effective = resolveEffectiveConfig({
-        environment: c.env.ENVIRONMENT,
-        runtime: { ...c.env },
-      });
-      const completionUrl = googleRedirectCompletionUrl(
-        effective.config.AUTH_GOOGLE_CONSUMER_REDIRECTS,
-        origin,
-      );
-      if (completionUrl === null)
-        return problem(c, 403, 'forbidden', 'Forbidden', undefined, 'no-store');
-      const start = await runtime.authentication().api.beginGoogleRedirectOAuth({
-        body: { callbackURL: completionUrl },
-        headers: c.req.raw.headers,
-        asResponse: true,
-      });
-      forwardResponseCookies(c, start);
-      if (!start.ok) {
-        return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, 'no-store');
-      }
-      const payload: unknown = await start.json().catch(() => null);
-      const parsed = GoogleRedirectAuthorizationResultSchema.safeParse(payload);
-      if (!parsed.success)
-        return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, 'no-store');
-      const authorization = new URL(parsed.data.authorizationUrl);
-      const state = authorization.searchParams.get('state');
-      if (
-        state === null ||
-        !(await createGoogleRedirectAttempt({
-          db: c.env.DB,
-          state,
-          consumerOrigin: origin,
-          verifier: c.req.valid('json').verifier,
-        }))
-      ) {
-        return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, 'no-store');
-      }
-      return c.json({ authorizationUrl: parsed.data.authorizationUrl }, 200, {
-        'Cache-Control': 'no-store',
-      });
-    } catch {
+    const result = await beginGoogleRedirect({
+      context: c,
+      runtime,
+      origin,
+      verifier: c.req.valid('json').verifier,
+    });
+    if (result.kind === 'forbidden')
+      return problem(c, 403, 'forbidden', 'Forbidden', undefined, 'no-store');
+    if (result.kind === 'internal-error') {
       return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, 'no-store');
     }
+    return c.json({ authorizationUrl: result.authorizationUrl }, 200, {
+      'Cache-Control': 'no-store',
+    });
+  });
+
+  router.openapi(googleRedirectNavigationRoute, async (c) => {
+    c.header('Cache-Control', 'no-store');
+    c.header('Referrer-Policy', 'no-referrer');
+    const runtime = requestIdentityRuntime(c, override, options.googleCredentialKeyResolver);
+    if (!runtime.authPolicy.googleRedirect.enabled) {
+      return problem(c, 404, 'not-found', 'Not Found', undefined, 'no-store');
+    }
+    const rejected = guardCookieMutation(c, runtime, 'no-store');
+    if (rejected !== null) return rejected;
+    const origin = c.req.header('origin');
+    if (
+      origin === undefined ||
+      origin === 'null' ||
+      c.env.AUTH_GOOGLE_CLIENT_SECRET === undefined
+    ) {
+      return problem(c, 403, 'forbidden', 'Forbidden', undefined, 'no-store');
+    }
+    const result = await beginGoogleRedirect({
+      context: c,
+      runtime,
+      origin,
+      verifier: c.req.valid('form').verifier,
+    });
+    if (result.kind === 'forbidden')
+      return problem(c, 403, 'forbidden', 'Forbidden', undefined, 'no-store');
+    if (result.kind === 'internal-error') {
+      return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, 'no-store');
+    }
+    return c.redirect(result.authorizationUrl, 303);
   });
 
   router.openapi(googleRedirectCallbackRoute, async (c) => {

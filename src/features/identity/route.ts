@@ -902,6 +902,30 @@ export const googleRedirectStartRoute = createRoute({
   },
 });
 
+export const googleRedirectNavigationRoute = createRoute({
+  method: 'post',
+  path: '/auth/google/redirect/navigation',
+  operationId: 'startGoogleReaderRedirectNavigation',
+  summary: 'Start Google Reader login through a browser navigation',
+  description:
+    'Accepts a top-level form POST from an exact registered Consumer Origin, sets the temporary OAuth state cookie, and redirects to Google. The client-held verifier is accepted only in the form body.',
+  tags: ['identity'],
+  request: {
+    query: z.object({}).strict(),
+    body: {
+      content: {
+        'application/x-www-form-urlencoded': { schema: GoogleRedirectStartRequestSchema },
+      },
+    },
+  },
+  responses: {
+    303: { description: 'Redirect to the Google authorization endpoint.' },
+    ...problemResponses(
+      'Google redirect login is disabled or the exact Consumer Origin is not registered.',
+    ),
+  },
+});
+
 export const googleRedirectCallbackRoute = createRoute({
   method: 'get',
   path: '/auth/google/callback',
