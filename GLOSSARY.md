@@ -149,7 +149,11 @@ client-held verifier for the same Reader JWT contract as GIS. The exchange code
 is bound to that verifier and Consumer Origin and is atomically consumed. The
 JWT and Google's authorization code never appear in the consumer URL. No
 `returnTo` is accepted; HTTP completion URLs are permitted only for explicit
-loopback origins. Cancellation returns only a bounded outcome and creates no
+loopback origins. The service callback requires HTTPS except in the local
+development environment, where only its exact canonical loopback HTTP URL is
+permitted; sandbox and production callbacks remain HTTPS. Google callback hints
+such as `hd` are not identity evidence; verified ID-token claims are
+authoritative. Cancellation returns only a bounded outcome and creates no
 Reader session. This flow is separate from GIS/One Tap and does not affect
 Administrator authentication.
 

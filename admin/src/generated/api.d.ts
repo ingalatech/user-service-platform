@@ -582,7 +582,7 @@ export interface paths {
         };
         /**
          * Complete Google Reader OAuth redirect login
-         * @description Consumes the browser-bound OAuth attempt and redirects only to its registered Consumer completion URL.
+         * @description Consumes the browser-bound OAuth attempt and redirects only to its registered Consumer completion URL. The optional Google hd callback parameter is ignored for identity authorization; verified ID-token claims remain authoritative.
          */
         get: operations["completeGoogleReaderRedirectLogin"];
         put?: never;
@@ -3778,6 +3778,8 @@ export interface operations {
                 authuser?: string;
                 prompt?: string;
                 iss?: string;
+                /** @description Optional Google callback hint; not used to authorize identity. */
+                hd?: string;
             };
             header?: never;
             path?: never;
