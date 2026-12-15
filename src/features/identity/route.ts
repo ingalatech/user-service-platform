@@ -607,8 +607,8 @@ export const uploadAccountPhotoRoute = createRoute({
   operationId: 'uploadAccountPhoto',
   summary: 'Upload the current User photo',
   description:
-    'Streams a JPEG, PNG, or WebP body of at most 2 MiB, 8192 pixels per axis, and 40 megapixels to private object storage. ' +
-    'The service validates its bounded container structure and stores only an opaque service-route reference in Identity.',
+    'An explicit upload by the authenticated User publishes a JPEG, PNG, or WebP body of at most 2 MiB, 8192 pixels per axis, and 40 megapixels. ' +
+    'The service validates its bounded container structure, stores the object privately, and stores only an opaque service-route reference in Identity.',
   tags: ['identity'],
   request: {
     body: {
@@ -626,17 +626,20 @@ export const getAccountPhotoRoute = createRoute({
   method: 'get',
   path: '/account-photo/{photoId}',
   operationId: 'getAccountPhoto',
-  summary: 'Read the current User photo',
+  summary: 'Read a published Reader photo',
   description:
-    'Streams the referenced private photo only when the live session owns the User and photo reference.',
+    'Streams only an explicitly published, current Reader photo by opaque ID. No session is required. Prior private photos and photos no longer current are not served. R2 keys and account data are never exposed.',
   tags: ['identity'],
   request: { params: AccountPhotoIdParamsSchema },
   responses: {
     200: {
       content: accountPhotoBinaryResponses,
-      description: 'The private photo bytes, streamed with its validated media type.',
+      description:
+        'The published photo bytes, streamed with its validated media type and no-store caching.',
     },
-    ...problemResponses('Authentication, ownership, object availability or storage failure.'),
+    ...problemResponses(
+      'The photo is unpublished, no longer current, unavailable or storage failed.',
+    ),
   },
 });
 
