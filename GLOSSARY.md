@@ -176,9 +176,8 @@ An application-owned, environment-scoped credential pair for Reader API
 operations: a Bearer JWT with a maximum five-minute lifetime and a distinct
 opaque renewal credential whose digest rotates atomically in D1. It is bound to
 one authoritative Reader Session; every Bearer request checks the live session
-and current Reader access state. The access JWT stays in memory and the renewal
-credential may be held only in tab-scoped session storage. Neither is Reader
-State, an Administrator credential or an Access Token for another resource.
+and current Reader access state. Neither is Reader State, an Administrator
+credential or an Access Token for another resource.
 
 ### Account Photo
 

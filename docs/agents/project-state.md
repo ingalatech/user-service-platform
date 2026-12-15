@@ -7,6 +7,16 @@ accepted ADRs, current issues/PRs, CI or live repository state.
 
 ## Current repository state
 
+- `main` includes JWT-only Reader authentication (#406), v1-only registration
+  and published Reader photo reads (#410), and sandbox Reader erasure without
+  R2 when no photo records or cleanup remain (#412).
+- Sandbox Worker `61be4ecf-d4cf-4227-a94f-85a3c1483b31` serves those changes.
+  R2 is not configured. The operator confirmed erasure without R2 (#411) and
+  both Google buttons from the local and sandbox frontend (#394).
+- Production was not changed in this rollout.
+
+## Previous checkpoint (2026-10-24)
+
 - `main` is verified at `bcc5e7f8918d5b97c978ac39c9227fefc9d30a2a` (PR #241).
 - PRs #235–#241 are merged. Together they restore auth/bootstrap invariants,
   centralize Identity runtime and operation behavior (including the #231
@@ -44,7 +54,8 @@ workers or release commands run from repository CI.
   contracts generate OpenAPI and consumer/Admin artifacts. Generated files are
   checked for drift, never hand-edited.
 - Reader State is presentation-only and never authorizes User Service or a
-  receiving API. The host-only HttpOnly session remains authoritative.
+  receiving API. Authenticated Reader operations require Bearer plus a live
+  server session. Administration has a separate session contract.
 - Node.js `24.22.1` (`nvm use`), pinned TypeScript, ESLint and Prettier.
 - Versioned `config/environments/.env.<environment>` files contain complete
   non-secret deployment configuration, including `AUTH_VERIFY_EMAIL_ACTION_URL`
