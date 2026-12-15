@@ -115,7 +115,7 @@ async function registerVerifyLogin(email: string): Promise<string> {
   const overrides = { AUTH_CONSUMER_ORIGINS: CONSUMER_ORIGIN };
   const registered = await post(
     '/v1/auth/register',
-    { name: 'Consumer', email, password: 'Correct-horse-41' },
+    { email, password: 'Correct-horse-41' },
     { headers: originHeaders, overrides },
   );
   expect(registered.status).toBe(201);
@@ -272,7 +272,7 @@ describe('public consumer operation CORS responses', () => {
   it('returns structured redacted password-policy errors with CORS', async () => {
     const res = await post(
       '/v1/auth/register',
-      { name: 'Policy User', email: 'policy@example.com', password: 'lowercase1' },
+      { email: 'policy@example.com', password: 'lowercase1' },
       {
         headers: { origin: CONSUMER_ORIGIN, 'sec-fetch-site': 'same-site' },
         overrides: { AUTH_CONSUMER_ORIGINS: CONSUMER_ORIGIN },
@@ -294,7 +294,7 @@ describe('public consumer operation CORS responses', () => {
   it('grants the exact origin with credentials and Vary on success', async () => {
     const res = await post(
       '/v1/auth/register',
-      { name: 'Cors User', email: 'cors@example.com', password: 'Correct-horse-41' },
+      { email: 'cors@example.com', password: 'Correct-horse-41' },
       {
         headers: { origin: CONSUMER_ORIGIN, 'sec-fetch-site': 'same-site' },
         overrides: { AUTH_CONSUMER_ORIGINS: CONSUMER_ORIGIN },
@@ -464,10 +464,10 @@ describe('consumer CORS preflight', () => {
     expect(denied.headers.get('access-control-allow-origin')).toBeNull();
   });
 
-  it('grants the versioned no-name registration to the same approved consumer origin', async () => {
+  it('grants v1 registration and does not expose v2 registration to CORS', async () => {
     const overrides = { AUTH_CONSUMER_ORIGINS: CONSUMER_ORIGIN };
     const preflight = await options(
-      '/v2/auth/register',
+      '/v1/auth/register',
       {
         origin: CONSUMER_ORIGIN,
         'access-control-request-method': 'POST',
@@ -480,8 +480,8 @@ describe('consumer CORS preflight', () => {
     expect(preflight.headers.get('access-control-allow-credentials')).toBe('true');
 
     const registration = await post(
-      '/v2/auth/register',
-      { email: 'cors-v2@example.com', password: 'Correct-horse-41' },
+      '/v1/auth/register',
+      { email: 'cors-v1@example.com', password: 'Correct-horse-41' },
       {
         headers: { origin: CONSUMER_ORIGIN, 'sec-fetch-site': 'same-site' },
         overrides,
@@ -493,8 +493,8 @@ describe('consumer CORS preflight', () => {
     expect(registration.headers.get('vary')).toContain('Origin');
 
     const denied = await post(
-      '/v2/auth/register',
-      { email: 'hostile-v2@example.com', password: 'Correct-horse-41' },
+      '/v1/auth/register',
+      { email: 'hostile-v1@example.com', password: 'Correct-horse-41' },
       {
         headers: { origin: 'https://evil.test', 'sec-fetch-site': 'cross-site' },
         overrides,
@@ -505,9 +505,21 @@ describe('consumer CORS preflight', () => {
     const uncreated = await workerEnv.DB.prepare(
       'SELECT COUNT(*) AS total FROM "user" WHERE email = ?1',
     )
-      .bind('hostile-v2@example.com')
+      .bind('hostile-v1@example.com')
       .first<{ total: number }>();
     expect(uncreated?.total).toBe(0);
+
+    const retired = await options(
+      '/v2/auth/register',
+      {
+        origin: CONSUMER_ORIGIN,
+        'access-control-request-method': 'POST',
+        'access-control-request-headers': 'content-type',
+      },
+      overrides,
+    );
+    expect(retired.status).toBe(404);
+    expect(retired.headers.get('access-control-allow-origin')).toBeNull();
   });
 
   it('answers an approved preflight without a session using a bounded cache', async () => {
@@ -608,10 +620,10 @@ describe('direct-browser consumer lifecycle from a configured origin', () => {
     expect(after.status).toBe(401);
   });
 
-  it('rejects cookie mutations from an unconfigured origin even when the endpoint is CORS-enabled', async () => {
+  it('rejects registration from an unconfigured origin even when the endpoint is CORS-enabled', async () => {
     const res = await post(
       '/v1/auth/register',
-      { name: 'Hostile', email: 'hostile@example.com', password: 'Correct-horse-41' },
+      { email: 'hostile@example.com', password: 'Correct-horse-41' },
       {
         headers: { origin: 'https://evil.test', 'sec-fetch-site': 'cross-site' },
         overrides: { AUTH_CONSUMER_ORIGINS: CONSUMER_ORIGIN },

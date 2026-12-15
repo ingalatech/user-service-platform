@@ -5,7 +5,6 @@ import type {
   LoginRequest,
   LoginResult,
   RegisterRequest,
-  RegisterWithoutNameRequest,
   RegisteredUser,
   RequestPasswordResetRequest,
   RequestPasswordResetResult,
@@ -72,10 +71,6 @@ export interface CredentialOperations {
   validateBootstrapPassword(password: string): Promise<BootstrapCredentialValidation>;
   register(
     input: RegisterRequest,
-    headers: Headers,
-  ): Promise<CredentialOperationOutcome<RegisteredUser>>;
-  registerWithoutName(
-    input: RegisterWithoutNameRequest,
     headers: Headers,
   ): Promise<CredentialOperationOutcome<RegisteredUser>>;
   login(input: LoginRequest, headers: Headers): Promise<CredentialOperationOutcome<LoginResult>>;
@@ -251,11 +246,6 @@ export function createCredentialOperations(input: CredentialOperationsInput): Cr
     },
 
     register(request, headers) {
-      const technicalName = request.name ?? request.email.slice(0, request.email.indexOf('@'));
-      return registerIdentity(request, technicalName, headers);
-    },
-
-    registerWithoutName(request, headers) {
       return registerIdentity(request, request.email, headers);
     },
 

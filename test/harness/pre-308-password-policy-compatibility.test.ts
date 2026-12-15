@@ -143,7 +143,7 @@ describe('pre-#308 Worker password-policy compatibility', () => {
     const registration = await server.fetch('/v1/auth/register', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'Legacy User', email, password }),
+      body: JSON.stringify({ email, password }),
     });
     expect(registration.status).toBe(201);
     const login = await server.fetch('/v1/auth/login', {

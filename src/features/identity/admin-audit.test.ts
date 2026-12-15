@@ -107,7 +107,6 @@ async function bootstrapAdministrator(): Promise<{ cookie: string; id: string }>
 
 async function registerVerifiedReader(email: string): Promise<{ id: string; cookie: string }> {
   const registration = await post('/v1/auth/register', {
-    name: 'Audit Reader',
     email,
     password: 'Correct-horse-42',
   });

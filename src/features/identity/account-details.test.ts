@@ -46,7 +46,7 @@ async function request(
 async function signedInUser(email: string): Promise<string> {
   const registration = await request('/v1/auth/register', {
     method: 'POST',
-    body: { name: 'Technical Name', email, password: 'Correct-horse-41' },
+    body: { email, password: 'Correct-horse-41' },
   });
   expect(registration.status).toBe(201);
   const verification = mailer.sent.at(-1);

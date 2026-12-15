@@ -1,9 +1,5 @@
 import { createAuthActionsRouter } from './auth-actions.js';
-import {
-  createIdentityRouter,
-  createIdentityV2Router,
-  type IdentityRouterOptions,
-} from './router.js';
+import { createIdentityRouter, type IdentityRouterOptions } from './router.js';
 export type {
   AccountPhotoLockTiming,
   AccountPhotoReferenceWriter,
@@ -14,7 +10,7 @@ export type {
 // import only this module, the application-owned contracts, policy and mail
 // boundary. `auth.ts` (Better Auth wiring) and `schema.ts` (D1 rows) are
 // slice internals and must never be imported outside this directory.
-export { createIdentityRouter, createIdentityV2Router };
+export { createIdentityRouter };
 export { createAuthActionsRouter };
 export type { IdentityRouterOptions };
 export type {
@@ -37,7 +33,6 @@ export type {
   LoginRequest,
   LoginResult,
   RegisterRequest,
-  RegisterWithoutNameRequest,
   RegisteredUser,
   RequestPasswordResetRequest,
   RequestPasswordResetResult,

@@ -141,7 +141,7 @@ describe('pre-Account-Details Worker against the expanded D1 schema', () => {
     const registration = await server.fetch('/v1/auth/register', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'Legacy User', email, password: 'Correct-horse-41' }),
+      body: JSON.stringify({ email, password: 'Correct-horse-41' }),
     });
     expect(registration.status).toBe(201);
 

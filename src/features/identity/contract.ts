@@ -269,34 +269,11 @@ export const AdminPasswordPolicyFieldErrorsSchema = z
 
 export const RegisterRequestSchema = z
   .object({
-    name: z
-      .string()
-      .min(1)
-      .max(200)
-      .regex(/\S/, { error: 'Name must contain a non-whitespace character.' })
-      .optional()
-      .openapi({ example: 'Ada Lovelace' }),
-    email: emailField,
-    password: passwordField,
-  })
-  .superRefine((input, context) => {
-    if (input.name === undefined && input.email.slice(0, input.email.indexOf('@')).length > 200) {
-      context.addIssue({
-        code: 'custom',
-        path: ['email'],
-        message: 'Email local-part is too long when name is omitted.',
-      });
-    }
-  })
-  .openapi('RegisterRequest');
-
-export const RegisterWithoutNameRequestSchema = z
-  .object({
     email: emailField,
     password: passwordField,
   })
   .strict()
-  .openapi('RegisterWithoutNameRequest');
+  .openapi('RegisterRequest');
 
 export const RegisteredUserSchema = z
   .object({
@@ -1516,7 +1493,6 @@ export type ConsumerJsonWebKey = z.infer<typeof ConsumerJsonWebKeySchema>;
 export type ConsumerJwksResponse = z.infer<typeof ConsumerJwksResponseSchema>;
 
 export type RegisterRequest = z.infer<typeof RegisterRequestSchema>;
-export type RegisterWithoutNameRequest = z.infer<typeof RegisterWithoutNameRequestSchema>;
 export type RegisteredUser = z.infer<typeof RegisteredUserSchema>;
 export type LoginRequest = z.infer<typeof LoginRequestSchema>;
 export type LoginResult = z.infer<typeof LoginResultSchema>;

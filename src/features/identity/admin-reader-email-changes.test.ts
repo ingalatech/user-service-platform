@@ -126,7 +126,6 @@ async function registerVerifiedReader(email = 'original-reader@example.com'): Pr
   cookie: string;
 }> {
   const registration = await post('/v1/auth/register', {
-    name: 'Original Reader',
     email,
     password: 'Correct-horse-42',
   });

@@ -204,7 +204,7 @@ export interface paths {
         put?: never;
         /**
          * Register an email identity
-         * @description Creates an unverified email/password identity when the deployment policy allows registration, and schedules a verification message through the application mail boundary. The account cannot establish a session until verification succeeds while the policy requires verified email.
+         * @description Creates an unverified email/password identity from email and password only when the deployment policy allows registration, and schedules a verification message through the application mail boundary. The account cannot establish a session until verification succeeds while the policy requires verified email. The full email is used only as Better Auth’s technical name; Account Details remain unset and registration does not set a Reader cookie or issue session credentials.
          */
         post: operations["registerIdentity"];
         delete?: never;
@@ -342,7 +342,7 @@ export interface paths {
         };
         /**
          * Resolve the current User
-         * @description Returns the stable application-owned current-User representation for the legacy Reader session cookie or an explicit Reader JWT in Authorization: Bearer. When a Bearer credential is present it is authoritative: invalid or expired Bearer credentials never fall back to cookies. Anonymous or invalid sessions receive the standard unauthenticated Problem Details response.
+         * @description Returns the stable application-owned current-User representation for an explicit Reader JWT in Authorization: Bearer. Invalid or expired Bearer credentials fail closed. Anonymous or invalid sessions receive the standard unauthenticated Problem Details response.
          */
         get: operations["getCurrentUser"];
         put?: never;
@@ -364,7 +364,7 @@ export interface paths {
         put?: never;
         /**
          * Issue or refresh presentation-only Reader State
-         * @description Issues or refreshes short-lived signed Reader State from the live HttpOnly cookie session. The request carries no user, claims, issuer or audience. Reader State holds the opaque subject, stable issuer, Reader-State-specific audience, integer issued/expiry bounds and an empty entitlements list. Expiry never exceeds the live session expiry and is at most 15 minutes. Reader State is for presentation only and never authenticates or authorizes an endpoint. All responses are private, no-store.
+         * @description Issues or refreshes short-lived signed Reader State from the live Reader Bearer session. The request carries no user, claims, issuer or audience. Reader State holds the opaque subject, stable issuer, Reader-State-specific audience, integer issued/expiry bounds and an empty entitlements list. Expiry never exceeds the live session expiry and is at most 15 minutes. Reader State is for presentation only and never authenticates or authorizes an endpoint. All responses are private, no-store.
          */
         post: operations["issueReaderState"];
         delete?: never;
@@ -424,7 +424,7 @@ export interface paths {
         put?: never;
         /**
          * Create a one-use GIS nonce and verifier for a Reader JWT session
-         * @description Creates a short-lived Google Identity Services nonce and client-held verifier. Unlike the legacy cookie login, this contract does not set or require a browser cookie.
+         * @description Creates a short-lived Google Identity Services nonce and client-held verifier for the Bearer-only Reader login flow; this contract does not set or require a browser cookie.
          */
         post: operations["createGoogleReaderJwtLoginNonce"];
         delete?: never;
@@ -484,7 +484,7 @@ export interface paths {
         put?: never;
         /**
          * Revoke a Reader JWT session
-         * @description Revokes the Reader session identified by its opaque renewal credential so outstanding Bearer JWTs stop authorizing immediately. It does not sign out the separate legacy cookie session.
+         * @description Revokes the Reader session identified by its opaque renewal credential so outstanding Bearer JWTs stop authorizing immediately.
          */
         post: operations["logoutReaderJwtSession"];
         delete?: never;
@@ -1318,26 +1318,6 @@ export interface paths {
         patch: operations["updateAdminUserAccountDetails"];
         trace?: never;
     };
-    "/v2/auth/register": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Register an email identity without a public name
-         * @description Creates an unverified email/password identity from email and password only. The full email address is used as Better Auth’s required technical name; Account Details remain unset until explicitly provided through their own operations.
-         */
-        post: operations["registerIdentityV2"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1527,8 +1507,6 @@ export interface components {
             emailVerified: boolean;
         };
         RegisterRequest: {
-            /** @example Ada Lovelace */
-            name?: string;
             /**
              * Format: email
              * @example ada@example.com
@@ -2349,15 +2327,6 @@ export interface components {
         };
         AdminReaderErasureRequest: {
             note?: string;
-        };
-        RegisterWithoutNameRequest: {
-            /**
-             * Format: email
-             * @example ada@example.com
-             */
-            email: string;
-            /** @example Correct-horse-41 */
-            password: string;
         };
     };
     responses: never;
@@ -6380,39 +6349,6 @@ export interface operations {
                 };
             };
             /** @description Validation, authorization or lookup failure as RFC 9457 Problem Details. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["IdentityProblemDetails"];
-                };
-            };
-        };
-    };
-    registerIdentityV2: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["RegisterWithoutNameRequest"];
-            };
-        };
-        responses: {
-            /** @description The identity was created (unverified). */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RegisteredUser"];
-                };
-            };
-            /** @description Registration failure as RFC 9457 Problem Details. */
             default: {
                 headers: {
                     [name: string]: unknown;

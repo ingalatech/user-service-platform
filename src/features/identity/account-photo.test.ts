@@ -117,7 +117,7 @@ async function runPhotoCleanup(files: R2Bucket = workerEnv.FILES): Promise<void>
 
 async function signedInUser(): Promise<string> {
   const email = `photo-${crypto.randomUUID()}@example.test`;
-  const registration = await request('/v2/auth/register', {
+  const registration = await request('/v1/auth/register', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ email, password: 'Correct-horse-41' }),

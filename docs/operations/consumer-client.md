@@ -7,6 +7,13 @@ or frontend repository change is part of this slice.
 
 ## Public surface
 
+Reader password registration uses only `POST /v1/auth/register` with the
+strict JSON body `{ "email": "…", "password": "…" }`. It rejects `name` and
+other extra fields, creates no Reader session/cookie, and schedules email
+verification according to the effective Auth Policy. Account Details remain
+unset at registration; collect optional account data through their own
+operations. The retired `/v2/auth/register` path has no route or CORS grant.
+
 - `createConsumerClient()` creates the shared deployment-scoped controller and
   is the supported entry point. Its returned `ConsumerClient` is the consumer
   interface; storage, JWKS-cache construction, signature verification and

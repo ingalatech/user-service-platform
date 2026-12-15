@@ -77,7 +77,6 @@ describe('effective configuration as Identity source of truth', () => {
     expect(resolveAuthPolicy(effective.config).registrationEnabled).toBe(true);
 
     const res = await postRegister({
-      name: 'Profile Probe',
       email: 'profile-probe@example.com',
       password: 'Correct-horse-41',
     });
@@ -97,7 +96,6 @@ describe('effective configuration as Identity source of truth', () => {
 
     const res = await postRegister(
       {
-        name: 'Override Probe',
         email: 'override-probe@example.com',
         password: 'Correct-horse-41',
       },

@@ -95,7 +95,6 @@ beforeEach(async () => {
 describe('application-owned mail action URLs', () => {
   it('sends verification mail to the service-owned fallback route without Better Auth callbacks', async () => {
     const res = await post('/v1/auth/register', {
-      name: 'Action Page',
       email: 'action-page@example.com',
       password: 'Correct-horse-41',
     });
@@ -115,7 +114,6 @@ describe('application-owned mail action URLs', () => {
 
   it('sends password-reset mail to the service-owned fallback route without Better Auth callbacks', async () => {
     await post('/v1/auth/register', {
-      name: 'Reset Page',
       email: 'reset-page@example.com',
       password: 'Correct-horse-41',
     });
@@ -148,7 +146,7 @@ describe('application-owned mail action URLs', () => {
     };
     await post(
       '/v1/auth/register',
-      { name: 'Custom Page', email: 'custom-page@example.com', password: 'Correct-horse-41' },
+      { email: 'custom-page@example.com', password: 'Correct-horse-41' },
       overrides,
     );
     await waitForVerificationMessages(1);
@@ -211,7 +209,6 @@ describe('service-owned fallback browser pages', () => {
     expect(page.headers.get('content-type')).toContain('text/html');
 
     await post('/v1/auth/register', {
-      name: 'Browser Verify',
       email: 'browser-verify@example.com',
       password: 'Correct-horse-41',
     });
@@ -234,7 +231,6 @@ describe('service-owned fallback browser pages', () => {
     expect(page.headers.get('content-type')).toContain('text/html');
 
     await post('/v1/auth/register', {
-      name: 'Browser Reset',
       email: 'browser-reset@example.com',
       password: 'Correct-horse-41',
     });
@@ -278,7 +274,6 @@ describe('service-owned fallback browser pages', () => {
     ).toBe(200);
 
     const readerRegistration = await post('/v1/auth/register', {
-      name: 'Fallback Reader',
       email,
       password: readerPassword,
     });

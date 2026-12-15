@@ -121,7 +121,7 @@ AUTH_REGISTRATION_ENABLED=false
 ```bash
 curl -s -X POST http://localhost:8787/v1/auth/register \
   -H 'content-type: application/json' \
-  -d '{"name":"Local Probe","email":"probe@example.com","password":"correct-horse-9"}'
+  -d '{"email":"probe@example.com","password":"correct-horse-9"}'
 # HTTP 403 with machine code "registration-disabled".
 ```
 

@@ -88,7 +88,7 @@ async function bootstrapAdministrator(): Promise<string> {
 
 async function registerReader(email: string): Promise<{ id: string; cookie: string }> {
   const registration = await request('/v1/auth/register', 'POST', {
-    body: { name: 'Sessions Reader', email, password: 'Correct-horse-42' },
+    body: { email, password: 'Correct-horse-42' },
   });
   expect(registration.status).toBe(201);
   const reader = (await registration.json()) as { id: string };

@@ -111,9 +111,8 @@ async function verifyEmailAddress(email: string, administrator = false): Promise
   expect(verifyRes.status).toBe(200);
 }
 
-async function registerVerifiedUser(name: string, email: string): Promise<void> {
+async function registerVerifiedUser(email: string): Promise<void> {
   const registerRes = await post('/v1/auth/register', {
-    name,
     email,
     password: 'Correct-horse-41',
   });
@@ -133,7 +132,7 @@ async function bootstrapVerifiedAdmin(email = 'admin@example.com'): Promise<{ co
 }
 
 async function verifiedRegularCookie(email = 'ordinary@example.com'): Promise<string> {
-  await registerVerifiedUser('Ordinary User', email);
+  await registerVerifiedUser(email);
   const loginRes = await post('/v1/auth/reader-session/login', {
     email,
     password: 'Correct-horse-41',
@@ -149,9 +148,9 @@ async function verifiedRegularCookie(email = 'ordinary@example.com'): Promise<st
 
 async function seedRoster(): Promise<{ cookie: string }> {
   const { cookie } = await bootstrapVerifiedAdmin();
-  await registerVerifiedUser('Beta User', 'beta@example.com');
-  await registerVerifiedUser('Alpha User', 'alpha@example.com');
-  await registerVerifiedUser('Gamma User', 'gamma@example.com');
+  await registerVerifiedUser('beta@example.com');
+  await registerVerifiedUser('alpha@example.com');
+  await registerVerifiedUser('gamma@example.com');
   return { cookie };
 }
 
@@ -337,7 +336,7 @@ describe('GET /v1/admin/users', () => {
 
   it('treats percent and underscore as literal search characters', async () => {
     const { cookie } = await seedRoster();
-    await registerVerifiedUser('Underscore User', 'under_score@example.com');
+    await registerVerifiedUser('under_score@example.com');
 
     // A bare `%` is a wildcard in LIKE syntax; as a literal substring no
     // stored address contains it, so only a literal implementation returns

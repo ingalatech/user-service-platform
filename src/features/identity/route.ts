@@ -90,7 +90,6 @@ import {
   LoginRequestSchema,
   LoginResultSchema,
   RegisterRequestSchema,
-  RegisterWithoutNameRequestSchema,
   RegisteredUserSchema,
   RequestPasswordResetRequestSchema,
   RequestPasswordResetResultSchema,
@@ -437,35 +436,15 @@ export const registerRoute = createRoute({
   operationId: 'registerIdentity',
   summary: 'Register an email identity',
   description:
-    'Creates an unverified email/password identity when the deployment policy ' +
+    'Creates an unverified email/password identity from email and password only when the deployment policy ' +
     'allows registration, and schedules a verification message through the ' +
     'application mail boundary. The account cannot establish a session until ' +
-    'verification succeeds while the policy requires verified email.',
+    'verification succeeds while the policy requires verified email. The full ' +
+    'email is used only as Better Auth’s technical name; Account Details remain ' +
+    'unset and registration does not set a Reader cookie or issue session credentials.',
   tags: ['identity'],
   request: {
     body: { content: { 'application/json': { schema: RegisterRequestSchema } } },
-  },
-  responses: {
-    201: {
-      content: { 'application/json': { schema: RegisteredUserSchema } },
-      description: 'The identity was created (unverified).',
-    },
-    ...problemResponses('Registration failure as RFC 9457 Problem Details.'),
-  },
-});
-
-export const registerWithoutNameRoute = createRoute({
-  method: 'post',
-  path: '/auth/register',
-  operationId: 'registerIdentityV2',
-  summary: 'Register an email identity without a public name',
-  description:
-    'Creates an unverified email/password identity from email and password only. ' +
-    'The full email address is used as Better Auth’s required technical name; ' +
-    'Account Details remain unset until explicitly provided through their own operations.',
-  tags: ['identity'],
-  request: {
-    body: { content: { 'application/json': { schema: RegisterWithoutNameRequestSchema } } },
   },
   responses: {
     201: {
@@ -544,10 +523,8 @@ export const currentUserRoute = createRoute({
   operationId: 'getCurrentUser',
   summary: 'Resolve the current User',
   description:
-    'Returns the stable application-owned current-User representation for the ' +
-    'legacy Reader session cookie or an explicit Reader JWT in Authorization: Bearer. ' +
-    'When a Bearer credential is present it is authoritative: invalid or expired ' +
-    'Bearer credentials never fall back to cookies. Anonymous or invalid sessions ' +
+    'Returns the stable application-owned current-User representation for an explicit Reader JWT in Authorization: Bearer. ' +
+    'Invalid or expired Bearer credentials fail closed. Anonymous or invalid sessions ' +
     'receive the standard unauthenticated Problem Details response.',
   tags: ['identity'],
   responses: {
@@ -660,7 +637,7 @@ export const readerStateRoute = createRoute({
   summary: 'Issue or refresh presentation-only Reader State',
   description:
     'Issues or refreshes short-lived signed Reader State from the ' +
-    'live HttpOnly cookie session. The request carries no user, claims, ' +
+    'live Reader Bearer session. The request carries no user, claims, ' +
     'issuer or audience. Reader State holds the opaque subject, stable issuer, ' +
     'Reader-State-specific audience, integer issued/expiry bounds and ' +
     'an empty entitlements list. Expiry never exceeds the live session ' +
@@ -722,7 +699,7 @@ export const googleReaderJwtNonceRoute = createRoute({
   operationId: 'createGoogleReaderJwtLoginNonce',
   summary: 'Create a one-use GIS nonce and verifier for a Reader JWT session',
   description:
-    'Creates a short-lived Google Identity Services nonce and client-held verifier. Unlike the legacy cookie login, this contract does not set or require a browser cookie.',
+    'Creates a short-lived Google Identity Services nonce and client-held verifier for the Bearer-only Reader login flow; this contract does not set or require a browser cookie.',
   tags: ['identity'],
   request: {
     body: { content: { 'application/json': { schema: GoogleLoginNonceRequestSchema } } },
@@ -802,7 +779,7 @@ export const readerJwtLogoutRoute = createRoute({
   operationId: 'logoutReaderJwtSession',
   summary: 'Revoke a Reader JWT session',
   description:
-    'Revokes the Reader session identified by its opaque renewal credential so outstanding Bearer JWTs stop authorizing immediately. It does not sign out the separate legacy cookie session.',
+    'Revokes the Reader session identified by its opaque renewal credential so outstanding Bearer JWTs stop authorizing immediately.',
   tags: ['identity'],
   request: {
     body: { content: { 'application/json': { schema: ReaderJwtLogoutRequestSchema } } },

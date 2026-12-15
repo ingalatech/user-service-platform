@@ -480,7 +480,6 @@ describe('service-key first Administrator creation', () => {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          name: 'Unverified Reader',
           email: 'unverified-reader@example.com',
           password: 'Correct-horse-43',
         }),

@@ -91,7 +91,6 @@ async function createReader(
 ): Promise<{ readonly id: string; readonly cookie: string }> {
   const messageCount = mailer.sent.length;
   const registered = await post('/v1/auth/register', {
-    name: 'Reader identity',
     email: identityEmail,
     password: readerPassword,
   });

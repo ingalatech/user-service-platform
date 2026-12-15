@@ -178,7 +178,6 @@ describe('effective password policy HTTP contract', () => {
     expect(await config.json()).toMatchObject({ passwordPolicy: override });
 
     const registration = await post('/v1/auth/register', {
-      name: 'Override Test',
       email: 'policy-override@example.com',
       password: 'Correct-horse-41',
     });
@@ -201,7 +200,6 @@ describe('effective password policy HTTP contract', () => {
       .bind(JSON.stringify(override))
       .run();
     const registration = await post('/v1/auth/register', {
-      name: 'Relaxed Policy',
       email: 'relaxed-policy@example.com',
       password: 'Ab1!',
     });
@@ -210,7 +208,6 @@ describe('effective password policy HTTP contract', () => {
 
   it('keeps login and the resulting session independent of policy reads on failure', async () => {
     const registration = await post('/v1/auth/register', {
-      name: 'Policy Independent',
       email: 'policy-independent@example.com',
       password: 'Correct-horse-41',
     });
@@ -256,19 +253,31 @@ describe('effective password policy HTTP contract', () => {
 describe('POST /v1/auth/register', () => {
   it('registers a new user and schedules a verification message', async () => {
     const res = await post('/v1/auth/register', {
-      name: 'Ada Lovelace',
       email: 'ada@example.com',
       password: 'Correct-horse-41',
     });
 
     expect(res.status).toBe(201);
     expect(res.headers.get('content-type')).toContain('application/json');
+    expect(res.headers.get('set-cookie')).toBeNull();
 
     const body = (await res.json()) as { id: string; email: string; emailVerified: boolean };
     expect(Object.keys(body).sort()).toEqual(['email', 'emailVerified', 'id']);
     expect(typeof body.id).toBe('string');
     expect(body.email).toBe('ada@example.com');
     expect(body.emailVerified).toBe(false);
+
+    const details = await workerEnv.DB.prepare(
+      'SELECT first_name, last_name, birth_date, phone FROM "user" WHERE email = ?1',
+    )
+      .bind('ada@example.com')
+      .first<{
+        first_name: string | null;
+        last_name: string | null;
+        birth_date: string | null;
+        phone: string | null;
+      }>();
+    expect(details).toEqual({ first_name: null, last_name: null, birth_date: null, phone: null });
 
     await tokenFromLastMessage();
     await waitForVerificationMessages(1);
@@ -283,78 +292,50 @@ describe('POST /v1/auth/register', () => {
     expect(await userCount(workerEnv.DB)).toBe(1);
   });
 
-  it('registers without a name using the email local-part for Better Auth', async () => {
-    const res = await post('/v1/auth/register', {
-      email: 'jperez@test.com',
+  it('does not expose the retired v2 route or its preflight', async () => {
+    const postResponse = await post('/v2/auth/register', {
+      email: 'retired-route@example.com',
       password: 'Correct-horse-41',
     });
-
-    expect(res.status).toBe(201);
-    expect((await userIdentity(workerEnv.DB, 'jperez@test.com')).name).toBe('jperez');
-  });
-
-  it('preserves an explicitly provided name', async () => {
-    const res = await post('/v1/auth/register', {
-      name: 'Ada Lovelace',
-      email: 'ada-explicit@example.com',
-      password: 'Correct-horse-41',
-    });
-
-    expect(res.status).toBe(201);
-    expect((await userIdentity(workerEnv.DB, 'ada-explicit@example.com')).name).toBe(
-      'Ada Lovelace',
+    const preflight = await app.request(
+      '/v2/auth/register',
+      {
+        method: 'OPTIONS',
+        headers: {
+          origin: 'https://consumer.example.test',
+          'access-control-request-method': 'POST',
+          'access-control-request-headers': 'content-type',
+        },
+      },
+      testEnv({ AUTH_CONSUMER_ORIGINS: 'https://consumer.example.test' }),
     );
-  });
 
-  it('rejects an explicitly empty name instead of treating it as omitted', async () => {
-    const res = await post('/v1/auth/register', {
-      name: '',
-      email: 'empty-name@example.com',
-      password: 'Correct-horse-41',
-    });
-
-    expect(res.status).toBe(400);
+    expect(postResponse.status).toBe(404);
+    expect(preflight.status).toBe(404);
+    expect(postResponse.headers.get('access-control-allow-origin')).toBeNull();
+    expect(preflight.headers.get('access-control-allow-origin')).toBeNull();
     expect(await userCount(workerEnv.DB)).toBe(0);
   });
 
-  it('rejects an explicitly whitespace-only name', async () => {
-    const res = await post('/v1/auth/register', {
-      name: '   ',
-      email: 'whitespace-name@example.com',
-      password: 'Correct-horse-41',
-    });
-
-    expect(res.status).toBe(400);
-    expect(await userCount(workerEnv.DB)).toBe(0);
-  });
-
-  it('accepts an omitted name when the derived local-part is exactly 200 characters', async () => {
-    const localPart = 'a'.repeat(200);
-    const email = `${localPart}@x.co`;
-    const res = await post('/v1/auth/register', {
-      email,
-      password: 'Correct-horse-41',
-    });
-
+  it('uses the email only as the technical name and rejects the legacy name field', async () => {
+    const email = 'jperez@test.com';
+    const res = await post('/v1/auth/register', { email, password: 'Correct-horse-41' });
     expect(res.status).toBe(201);
-    expect((await userIdentity(workerEnv.DB, email)).name).toBe(localPart);
-  });
+    expect((await userIdentity(workerEnv.DB, email)).name).toBe(email);
 
-  it('rejects an omitted name when the derived local-part exceeds 200 characters', async () => {
-    const email = `${'a'.repeat(201)}@x.co`;
-    const res = await post('/v1/auth/register', {
-      email,
+    const named = await post('/v1/auth/register', {
+      email: 'named@example.com',
       password: 'Correct-horse-41',
+      name: 'Legacy Name',
     });
-
-    expect(res.status).toBe(400);
-    expect(await userCount(workerEnv.DB)).toBe(0);
+    expect(named.status).toBe(400);
+    expect(await userCount(workerEnv.DB)).toBe(1);
   });
 
   it('rejects registration with a stable error when the policy disables it', async () => {
     const res = await post(
       '/v1/auth/register',
-      { name: 'Grace Hopper', email: 'grace@example.com', password: 'Correct-horse-41' },
+      { email: 'grace@example.com', password: 'Correct-horse-41' },
       { AUTH_REGISTRATION_ENABLED: 'false' },
     );
 
@@ -371,7 +352,6 @@ describe('POST /v1/auth/register', () => {
 
   it('rejects invalid registration input through the public contract', async () => {
     const res = await post('/v1/auth/register', {
-      name: 'Bad Input',
       email: 'not-an-email',
       password: 'short',
     });
@@ -397,7 +377,6 @@ describe('POST /v1/auth/register', () => {
       const res = await post(
         '/v1/auth/register',
         {
-          name: `Policy ${String(index)}`,
           email: `policy-${String(index)}@example.com`,
           password: violation.password,
         },
@@ -424,7 +403,6 @@ describe('POST /v1/auth/register', () => {
     const unicodeResponse = await post(
       '/v1/auth/register',
       {
-        name: 'Unicode Policy',
         email: 'unicode-policy@example.com',
         password: unicodePassword,
       },
@@ -436,7 +414,6 @@ describe('POST /v1/auth/register', () => {
       const res = await post(
         '/v1/auth/register',
         {
-          name: `Boundary ${String(index)}`,
           email: `boundary-${String(index)}@example.com`,
           password,
         },
@@ -458,7 +435,7 @@ describe('POST /v1/auth/register', () => {
     const cases = [
       {
         path: '/v1/auth/register',
-        body: { name: 'Policy User', email: 'policy@example.com', password: 'Ab1!' },
+        body: { email: 'policy@example.com', password: 'Ab1!' },
       },
       {
         path: '/v1/auth/reset-password',
@@ -503,7 +480,6 @@ describe('POST /v1/auth/register', () => {
 
   it('answers duplicate registration generically without duplicating identities', async () => {
     const payload = {
-      name: 'Ada Lovelace',
       email: 'ada@example.com',
       password: 'Correct-horse-41',
     };
@@ -520,10 +496,7 @@ describe('POST /v1/auth/register', () => {
   });
 
   it('rejects a Reader address held by any pending identity reservation', async () => {
-    for (const [path, email] of [
-      ['/v1/auth/register', 'reserved-v1@example.com'],
-      ['/v2/auth/register', 'reserved-v2@example.com'],
-    ] as const) {
+    for (const email of ['reserved-v1@example.com']) {
       await workerEnv.DB.prepare(
         `INSERT INTO identity_reservation
          (id, kind, realm, normalized_value, subject_id, workflow_id, created_at, expires_at)
@@ -531,8 +504,7 @@ describe('POST /v1/auth/register', () => {
       )
         .bind(`reservation-${email}`, email, Date.now(), Date.now() + 60_000)
         .run();
-      const response = await post(path, {
-        name: 'Reserved Reader',
+      const response = await post('/v1/auth/register', {
         email,
         password: 'Correct-horse-41',
       });
@@ -626,7 +598,7 @@ describe('POST /v1/auth/register', () => {
       {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name: 'Race Reader', email, password: 'Correct-horse-41' }),
+        body: JSON.stringify({ email, password: 'Correct-horse-41' }),
       },
       testEnv({ DB: racingDatabase }),
     );
@@ -643,7 +615,7 @@ describe('POST /v1/auth/register', () => {
 
     const registerRes = await post(
       '/v1/auth/register',
-      { name: 'No Auth', email: 'noauth@example.com', password: 'Correct-horse-41' },
+      { email: 'noauth@example.com', password: 'Correct-horse-41' },
       disabled,
     );
     const loginRes = await post(
@@ -660,111 +632,9 @@ describe('POST /v1/auth/register', () => {
   });
 });
 
-describe('POST /v2/auth/register', () => {
-  it('registers without a public name and uses the full email only as the technical name', async () => {
-    const email = 'new-user@example.com';
-    const res = await post('/v2/auth/register', {
-      email,
-      password: 'Correct-horse-41',
-    });
-
-    expect(res.status).toBe(201);
-    const body = (await res.json()) as Record<string, unknown>;
-    expect(Object.keys(body).sort()).toEqual(['email', 'emailVerified', 'id']);
-    expect(typeof body.id).toBe('string');
-    expect(body.email).toBe(email);
-    expect(body.emailVerified).toBe(false);
-    expect(res.headers.get('set-cookie')).toBeNull();
-    expect((await userIdentity(workerEnv.DB, email)).name).toBe(email);
-    const details = await workerEnv.DB.prepare(
-      'SELECT first_name, last_name, birth_date, phone FROM "user" WHERE email = ?1',
-    )
-      .bind(email)
-      .first<{
-        first_name: string | null;
-        last_name: string | null;
-        birth_date: string | null;
-        phone: string | null;
-      }>();
-    expect(details).toEqual({ first_name: null, last_name: null, birth_date: null, phone: null });
-    await waitForVerificationMessages(1);
-    expect(mailer.sent[0]?.to).toBe(email);
-
-    const beforeVerification = await post('/v1/auth/reader-session/login', {
-      email,
-      password: 'Correct-horse-41',
-    });
-    expect(beforeVerification.status).toBe(403);
-    expect(await beforeVerification.json()).toMatchObject({
-      code: 'email-verification-required',
-      status: 403,
-    });
-
-    const verified = await post('/v1/auth/verify-email', {
-      token: await tokenFromLastMessage(),
-    });
-    expect(verified.status).toBe(200);
-    const login = await post('/v1/auth/reader-session/login', {
-      email,
-      password: 'Correct-horse-41',
-    });
-    expect(login.status).toBe(200);
-    const cookie = await sessionCredentialFrom(login);
-    expect(cookie).not.toBeNull();
-    const currentUser = await get('/v1/me', { cookie });
-    expect(currentUser.status).toBe(200);
-    expect(await currentUser.json()).toMatchObject({ email, emailVerified: true });
-    expect(await sessionCredentialFrom(login)).not.toBeNull();
-  });
-
-  it('rejects a public name and any unknown fields without creating an identity', async () => {
-    const payloads = [
-      { email: 'named-v2@example.com', password: 'Correct-horse-41', name: 'Personal Name' },
-      { email: 'unknown-v2@example.com', password: 'Correct-horse-41', nickname: 'Unexpected' },
-    ];
-
-    for (const payload of payloads) {
-      const res = await post('/v2/auth/register', payload);
-      expect(res.status).toBe(400);
-      expect(res.headers.get('content-type')).toContain('application/problem+json');
-      expect(await res.json()).toMatchObject({ code: 'bad-request', status: 400 });
-    }
-
-    expect(await userCount(workerEnv.DB)).toBe(0);
-    expect(mailer.sent).toHaveLength(0);
-  });
-
-  it('uses the application password-policy gate for the versioned operation', async () => {
-    const res = await post('/v2/auth/register', {
-      email: 'weak-password-v2@example.com',
-      password: 'short',
-    });
-
-    expect(res.status).toBe(400);
-    expect(res.headers.get('content-type')).toContain('application/problem+json');
-    expect(await res.json()).toMatchObject({ code: 'password-policy-violation', status: 400 });
-    expect(await userCount(workerEnv.DB)).toBe(0);
-    expect(mailer.sent).toHaveLength(0);
-  });
-
-  it('honors the deployment registration switch on the versioned operation', async () => {
-    const res = await post(
-      '/v2/auth/register',
-      { email: 'registration-disabled-v2@example.com', password: 'Correct-horse-41' },
-      { AUTH_REGISTRATION_ENABLED: 'false' },
-    );
-
-    expect(res.status).toBe(403);
-    expect(await res.json()).toMatchObject({ code: 'registration-disabled', status: 403 });
-    expect(await userCount(workerEnv.DB)).toBe(0);
-    expect(mailer.sent).toHaveLength(0);
-  });
-});
-
 describe('verified-email login gate', () => {
   it('blocks email/password login before verification with a machine-readable error', async () => {
     await post('/v1/auth/register', {
-      name: 'Alan Turing',
       email: 'alan@example.com',
       password: 'Correct-horse-41',
     });
@@ -784,7 +654,6 @@ describe('verified-email login gate', () => {
 
   it('allows login after a valid verification action', async () => {
     await post('/v1/auth/register', {
-      name: 'Alan Turing',
       email: 'alan@example.com',
       password: 'Correct-horse-41',
     });
@@ -825,7 +694,6 @@ describe('verified-email login gate', () => {
 
   it('fails safely on expired verification tokens', async () => {
     await post('/v1/auth/register', {
-      name: 'Expired Token',
       email: 'expired@example.com',
       password: 'Correct-horse-41',
     });
@@ -848,7 +716,6 @@ describe('verified-email login gate', () => {
 
   it('rejects wrong credentials without revealing account state', async () => {
     await post('/v1/auth/register', {
-      name: 'Known User',
       email: 'known@example.com',
       password: 'Correct-horse-41',
     });
@@ -881,7 +748,6 @@ describe('POST /v1/auth/reader-session/login', () => {
     expect(
       (
         await post('/v1/auth/register', {
-          name: 'Reader Password JWT',
           email,
           password,
         })
@@ -999,7 +865,6 @@ describe('POST /v1/auth/reader-session/login', () => {
 
     const email = 'unverified-reader-password@example.com';
     await post('/v1/auth/register', {
-      name: 'Unverified Reader',
       email,
       password: 'Correct-horse-41',
     });
@@ -1026,7 +891,7 @@ describe('POST /v1/auth/reader-session/login', () => {
   it('does not issue a Reader JWT for a Reader whose access state is disabled', async () => {
     const email = 'disabled-reader-password@example.com';
     const password = 'Correct-horse-41';
-    await post('/v1/auth/register', { name: 'Disabled Reader', email, password });
+    await post('/v1/auth/register', { email, password });
     await post('/v1/auth/verify-email', { token: await tokenFromLastMessage() });
     await workerEnv.DB.prepare(
       `INSERT INTO reader_access_state (user_id, state, revision, mutation_token, updated_at)
@@ -1083,7 +948,6 @@ describe('POST /v1/auth/reader-session/login', () => {
 describe('POST /v1/auth/request-verification', () => {
   it('invalidates a superseded token and consumes the latest token once', async () => {
     await post('/v1/auth/register', {
-      name: 'Latest Token',
       email: 'latest-token@example.com',
       password: 'Correct-horse-41',
     });
@@ -1112,7 +976,6 @@ describe('POST /v1/auth/request-verification', () => {
 
   it('consumes before a later engine failure and leaves identity state unchanged', async () => {
     await post('/v1/auth/register', {
-      name: 'Engine Failure',
       email: 'engine-failure@example.com',
       password: 'Correct-horse-41',
     });
@@ -1131,7 +994,6 @@ describe('POST /v1/auth/request-verification', () => {
 
   it('allows only one concurrent verification request to consume a token', async () => {
     await post('/v1/auth/register', {
-      name: 'Race Token',
       email: 'race-token@example.com',
       password: 'Correct-horse-41',
     });
@@ -1147,7 +1009,6 @@ describe('POST /v1/auth/request-verification', () => {
 
   it('linearizes resend against verification at the consume boundary', async () => {
     await post('/v1/auth/register', {
-      name: 'Resend Race',
       email: 'resend-race@example.com',
       password: 'Correct-horse-41',
     });
@@ -1165,7 +1026,6 @@ describe('POST /v1/auth/request-verification', () => {
 
   it('resends verification without creating duplicate identities', async () => {
     await post('/v1/auth/register', {
-      name: 'Resend Me',
       email: 'resend@example.com',
       password: 'Correct-horse-41',
     });
@@ -1192,7 +1052,6 @@ describe('POST /v1/auth/request-verification', () => {
 
   it('keeps unknown and already-verified requests on the same public contract', async () => {
     await post('/v1/auth/register', {
-      name: 'Already Verified',
       email: 'already-verified@example.com',
       password: 'Correct-horse-41',
     });
@@ -1211,7 +1070,6 @@ describe('POST /v1/auth/request-verification', () => {
 describe('GET /v1/me', () => {
   it('returns the current User for an authenticated session', async () => {
     await post('/v1/auth/register', {
-      name: 'Ada Lovelace',
       email: 'ada-me@example.com',
       password: 'Correct-horse-41',
     });
@@ -1269,7 +1127,6 @@ describe('GET /v1/me', () => {
 describe('Reader JWT session credentials', () => {
   it('invalidates the current session across the full register -> me -> sign-out path', async () => {
     await post('/v1/auth/register', {
-      name: 'Grace Hopper',
       email: 'grace-me@example.com',
       password: 'Correct-horse-41',
     });
@@ -1295,7 +1152,6 @@ describe('Reader JWT session credentials', () => {
 
   it('returns Reader credentials without setting a session cookie', async () => {
     await post('/v1/auth/register', {
-      name: 'Cookie Check',
       email: 'cookie@example.com',
       password: 'Correct-horse-41',
     });
@@ -1318,7 +1174,6 @@ describe('Reader JWT session credentials', () => {
 describe('password recovery', () => {
   it('accepts recovery requests generically and schedules a reset message', async () => {
     await post('/v1/auth/register', {
-      name: 'Recover Me',
       email: 'recover@example.com',
       password: 'Correct-horse-41',
     });
@@ -1345,7 +1200,6 @@ describe('password recovery', () => {
 
   it('answers identically for unknown emails to resist enumeration', async () => {
     await post('/v1/auth/register', {
-      name: 'Known Recover',
       email: 'known-recover@example.com',
       password: 'Correct-horse-41',
     });
@@ -1373,7 +1227,6 @@ describe('password recovery', () => {
 
   it('checks a current reset action without consuming or exposing it', async () => {
     await post('/v1/auth/register', {
-      name: 'Check Reset',
       email: 'check-reset@example.com',
       password: 'Correct-horse-41',
     });
@@ -1408,7 +1261,6 @@ describe('password recovery', () => {
 
   it('returns false for expired, consumed, and unknown reset actions', async () => {
     await post('/v1/auth/register', {
-      name: 'Invalid Check Reset',
       email: 'invalid-check-reset@example.com',
       password: 'Correct-horse-41',
     });
@@ -1463,7 +1315,6 @@ describe('password recovery', () => {
 
   it('completes a valid reset, revokes sessions, and rotates credentials', async () => {
     await post('/v1/auth/register', {
-      name: 'Rotate Me',
       email: 'rotate@example.com',
       password: 'Correct-horse-41',
     });
@@ -1529,7 +1380,6 @@ describe('password recovery', () => {
 
   it('fails safely on invalid, reused, and malformed reset actions', async () => {
     await post('/v1/auth/register', {
-      name: 'Reset Safety',
       email: 'reset-safety@example.com',
       password: 'Correct-horse-41',
     });
@@ -1579,7 +1429,6 @@ describe('password recovery', () => {
 
   it('fails safely on expired reset actions without rotating credentials', async () => {
     await post('/v1/auth/register', {
-      name: 'Expired Reset',
       email: 'expired-reset@example.com',
       password: 'Correct-horse-41',
     });
@@ -1613,7 +1462,6 @@ describe('password recovery', () => {
 
   it('consumes one concurrent reset action exactly once', async () => {
     await post('/v1/auth/register', {
-      name: 'Concurrent Reset',
       email: 'concurrent-reset@example.com',
       password: 'Correct-horse-41',
     });
@@ -1653,11 +1501,7 @@ describe('password recovery', () => {
 
     for (const [index, violation] of PASSWORD_POLICY_VIOLATIONS.entries()) {
       const email = `reset-policy-${String(index)}@example.com`;
-      await post(
-        '/v1/auth/register',
-        { name: `Reset Policy ${String(index)}`, email, password: 'Abcdef1!' },
-        policyEnv,
-      );
+      await post('/v1/auth/register', { email, password: 'Abcdef1!' }, policyEnv);
       await post('/v1/auth/verify-email', { token: await tokenFromLastMessage() }, policyEnv);
       mailer.clear();
       await post('/v1/auth/request-password-reset', { email }, policyEnv);
@@ -1680,11 +1524,7 @@ describe('password recovery', () => {
 
     for (const [index, password] of PASSWORD_POLICY_BOUNDARY_PASSWORDS.entries()) {
       const email = `reset-boundary-${String(index)}@example.com`;
-      await post(
-        '/v1/auth/register',
-        { name: `Reset Boundary ${String(index)}`, email, password: 'Abcdef1!' },
-        policyEnv,
-      );
+      await post('/v1/auth/register', { email, password: 'Abcdef1!' }, policyEnv);
       await post('/v1/auth/verify-email', { token: await tokenFromLastMessage() }, policyEnv);
       mailer.clear();
       await post('/v1/auth/request-password-reset', { email }, policyEnv);
@@ -1733,7 +1573,6 @@ describe('password recovery', () => {
     const captured = { token: '', url: '' };
     try {
       await post('/v1/auth/register', {
-        name: 'Reset Log Check',
         email: 'reset-logs@example.com',
         password: 'Correct-horse-41',
       });
@@ -1777,7 +1616,6 @@ describe('identity observability redaction', () => {
     const captured = { value: '' };
     try {
       await post('/v1/auth/register', {
-        name: 'Log Check',
         email: 'logs@example.com',
         password: 'Correct-horse-41',
       });

@@ -1064,7 +1064,6 @@ describe('Administrator invitation HTTP lifecycle', () => {
   it('reserves an email only in the Administrator realm', async () => {
     const actor = await bootstrapAdministrator();
     const reader = await post('/v1/auth/register', {
-      name: 'Independent Reader',
       email: 'shared-realm@example.com',
       password: 'Correct-horse-43',
     });
@@ -1767,7 +1766,7 @@ describe('Administrator verification and recovery message commands', () => {
   it('rejects anonymous and Reader callers and checks a disabled actor before target lookup', async () => {
     const actor = await bootstrapAdministrator();
     const readerEmail = 'reader-credential-actor@example.com';
-    const registration = await post('/v2/auth/register', {
+    const registration = await post('/v1/auth/register', {
       email: readerEmail,
       password: 'Correct-horse-41',
     });
