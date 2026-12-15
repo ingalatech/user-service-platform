@@ -3,7 +3,7 @@
   "info": {
     "title": "User Service API",
     "version": "0.0.0",
-    "description": "Reusable user-service foundation for content-oriented web products. Public operations are namespaced under /v1; the no-name email registration transition is /v2/auth/register."
+    "description": "Reusable user-service foundation for content-oriented web products. Public operations are namespaced under /v1. Reader registration accepts email and password only at POST /v1/auth/register."
   },
   "components": {
     "schemas": {
@@ -629,13 +629,6 @@
       "RegisterRequest": {
         "type": "object",
         "properties": {
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200,
-            "pattern": "\\S",
-            "example": "Ada Lovelace"
-          },
           "email": {
             "type": "string",
             "maxLength": 254,
@@ -652,7 +645,8 @@
         "required": [
           "email",
           "password"
-        ]
+        ],
+        "additionalProperties": false
       },
       "ReaderJwtCredentials": {
         "type": "object",
@@ -3655,28 +3649,6 @@
           }
         },
         "additionalProperties": false
-      },
-      "RegisterWithoutNameRequest": {
-        "type": "object",
-        "properties": {
-          "email": {
-            "type": "string",
-            "maxLength": 254,
-            "format": "email",
-            "example": "ada@example.com"
-          },
-          "password": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 128,
-            "example": "Correct-horse-41"
-          }
-        },
-        "required": [
-          "email",
-          "password"
-        ],
-        "additionalProperties": false
       }
     },
     "parameters": {}
@@ -4451,7 +4423,7 @@
       "post": {
         "operationId": "uploadAccountPhoto",
         "summary": "Upload the current User photo",
-        "description": "Streams a JPEG, PNG, or WebP body of at most 2 MiB, 8192 pixels per axis, and 40 megapixels to private object storage. The service validates its bounded container structure and stores only an opaque service-route reference in Identity.",
+        "description": "An explicit upload by the authenticated User publishes a JPEG, PNG, or WebP body of at most 2 MiB, 8192 pixels per axis, and 40 megapixels. The service validates its bounded container structure, stores the object privately, and stores only an opaque service-route reference in Identity.",
         "tags": [
           "identity"
         ],
@@ -4521,8 +4493,8 @@
     "/v1/account-photo/{photoId}": {
       "get": {
         "operationId": "getAccountPhoto",
-        "summary": "Read the current User photo",
-        "description": "Streams the referenced private photo only when the live session owns the User and photo reference.",
+        "summary": "Read a published Reader photo",
+        "description": "Streams only an explicitly published, current Reader photo by opaque ID. No session is required. Prior private photos and photos no longer current are not served. R2 keys and account data are never exposed.",
         "tags": [
           "identity"
         ],
@@ -4539,7 +4511,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The private photo bytes, streamed with its validated media type.",
+            "description": "The published photo bytes, streamed with its validated media type and no-store caching.",
             "content": {
               "image/jpeg": {
                 "schema": {
@@ -4562,7 +4534,7 @@
             }
           },
           "default": {
-            "description": "Authentication, ownership, object availability or storage failure.",
+            "description": "The photo is unpublished, no longer current, unavailable or storage failed.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4578,7 +4550,7 @@
       "post": {
         "operationId": "registerIdentity",
         "summary": "Register an email identity",
-        "description": "Creates an unverified email/password identity when the deployment policy allows registration, and schedules a verification message through the application mail boundary. The account cannot establish a session until verification succeeds while the policy requires verified email.",
+        "description": "Creates an unverified email/password identity from email and password only when the deployment policy allows registration, and schedules a verification message through the application mail boundary. The account cannot establish a session until verification succeeds while the policy requires verified email. The full email is used only as Better Auth’s technical name; Account Details remain unset and registration does not set a Reader cookie or issue session credentials.",
         "tags": [
           "identity"
         ],
@@ -4895,7 +4867,7 @@
       "get": {
         "operationId": "getCurrentUser",
         "summary": "Resolve the current User",
-        "description": "Returns the stable application-owned current-User representation for the legacy Reader session cookie or an explicit Reader JWT in Authorization: Bearer. When a Bearer credential is present it is authoritative: invalid or expired Bearer credentials never fall back to cookies. Anonymous or invalid sessions receive the standard unauthenticated Problem Details response.",
+        "description": "Returns the stable application-owned current-User representation for an explicit Reader JWT in Authorization: Bearer. Invalid or expired Bearer credentials fail closed. Anonymous or invalid sessions receive the standard unauthenticated Problem Details response.",
         "tags": [
           "identity"
         ],
@@ -4927,7 +4899,7 @@
       "post": {
         "operationId": "issueReaderState",
         "summary": "Issue or refresh presentation-only Reader State",
-        "description": "Issues or refreshes short-lived signed Reader State from the live HttpOnly cookie session. The request carries no user, claims, issuer or audience. Reader State holds the opaque subject, stable issuer, Reader-State-specific audience, integer issued/expiry bounds and an empty entitlements list. Expiry never exceeds the live session expiry and is at most 15 minutes. Reader State is for presentation only and never authenticates or authorizes an endpoint. All responses are private, no-store.",
+        "description": "Issues or refreshes short-lived signed Reader State from the live Reader Bearer session. The request carries no user, claims, issuer or audience. Reader State holds the opaque subject, stable issuer, Reader-State-specific audience, integer issued/expiry bounds and an empty entitlements list. Expiry never exceeds the live session expiry and is at most 15 minutes. Reader State is for presentation only and never authenticates or authorizes an endpoint. All responses are private, no-store.",
         "tags": [
           "identity"
         ],
@@ -5023,7 +4995,7 @@
       "post": {
         "operationId": "createGoogleReaderJwtLoginNonce",
         "summary": "Create a one-use GIS nonce and verifier for a Reader JWT session",
-        "description": "Creates a short-lived Google Identity Services nonce and client-held verifier. Unlike the legacy cookie login, this contract does not set or require a browser cookie.",
+        "description": "Creates a short-lived Google Identity Services nonce and client-held verifier for the Bearer-only Reader login flow; this contract does not set or require a browser cookie.",
         "tags": [
           "identity"
         ],
@@ -5146,7 +5118,7 @@
       "post": {
         "operationId": "logoutReaderJwtSession",
         "summary": "Revoke a Reader JWT session",
-        "description": "Revokes the Reader session identified by its opaque renewal credential so outstanding Bearer JWTs stop authorizing immediately. It does not sign out the separate legacy cookie session.",
+        "description": "Revokes the Reader session identified by its opaque renewal credential so outstanding Bearer JWTs stop authorizing immediately.",
         "tags": [
           "identity"
         ],
@@ -9224,47 +9196,6 @@
           },
           "default": {
             "description": "Validation, authorization or lookup failure as RFC 9457 Problem Details.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IdentityProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v2/auth/register": {
-      "post": {
-        "operationId": "registerIdentityV2",
-        "summary": "Register an email identity without a public name",
-        "description": "Creates an unverified email/password identity from email and password only. The full email address is used as Better Auth’s required technical name; Account Details remain unset until explicitly provided through their own operations.",
-        "tags": [
-          "identity"
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RegisterWithoutNameRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "The identity was created (unverified).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RegisteredUser"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Registration failure as RFC 9457 Problem Details.",
             "content": {
               "application/problem+json": {
                 "schema": {

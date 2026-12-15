@@ -190,7 +190,6 @@ import {
   readerStateRoute,
   currentUserRoute,
   registerRoute,
-  registerWithoutNameRoute,
   requestPasswordResetRoute,
   requestVerificationRoute,
   resetPasswordRoute,
@@ -1252,7 +1251,7 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
   });
 
   router.openapi(getAccountPhotoRoute, async (c) => {
-    c.header('Cache-Control', 'private, no-store');
+    c.header('Cache-Control', 'no-store');
     const runtime = requestIdentityRuntime(c, override);
     const result = await createAccountPhotoOperations({
       runtime,
@@ -1262,10 +1261,8 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
         c.executionCtx.waitUntil(task);
       },
     }).read(c.req.raw.headers, c.req.valid('param').photoId);
-    if (result.kind === 'unauthenticated')
-      return problem(c, 401, 'unauthenticated', 'Unauthenticated', undefined, 'private, no-store');
     if (result.kind === 'not-found')
-      return problem(c, 404, 'not-found', 'Not Found', undefined, 'private, no-store');
+      return problem(c, 404, 'not-found', 'Not Found', undefined, 'no-store');
     if (result.kind === 'service-unavailable')
       return problem(
         c,
@@ -1298,7 +1295,7 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
       headers: {
         'Content-Type': result.contentType,
         'Content-Length': String(result.byteLength),
-        'Cache-Control': 'private, no-store',
+        'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
       },
     });
@@ -3298,31 +3295,6 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
       return problem(c, 500, 'internal-error', 'Internal Server Error');
     }
     return c.json(outcome.value, 200);
-  });
-
-  return router;
-}
-
-// Explicit V2 registration transition. Only this no-public-name operation is
-// mounted under `/v2`; all accepted Identity operations retain their `/v1`
-// contracts and are not duplicated into a generic versioned API router.
-export function createIdentityV2Router(options: IdentityRouterOptions = {}) {
-  const router = new OpenAPIHono<{ Bindings: Env; Variables: { requestId: string } }>();
-  const override = options.authMailer;
-  router.use('/auth/register', createConsumerCorsMiddleware());
-
-  router.openapi(registerWithoutNameRoute, async (c) => {
-    const runtime = requestIdentityRuntime(c, override);
-    const rejected = guardCookieMutation(c, runtime);
-    if (rejected !== null) return rejected;
-    const credentialOperations = createCredentialOperations({ runtime, db: c.env.DB });
-    const result = await credentialOperations.registerWithoutName(
-      c.req.valid('json'),
-      c.req.raw.headers,
-    );
-    return result.kind === 'failure'
-      ? credentialProblem(c, result.failure)
-      : c.json(result.value, 201);
   });
 
   return router;

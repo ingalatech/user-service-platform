@@ -327,7 +327,7 @@ export async function runSandboxSmokeWorkflow(
   const register = await request('register', '/v1/auth/register', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ name: 'Sandbox Smoke', email, password: config.password }),
+    body: JSON.stringify({ email, password: config.password }),
   });
   if (register.res.status !== 201 || booleanField(register.payload, 'emailVerified') !== false) {
     fail('register', register.res.status, 'expected 201 with emailVerified:false');

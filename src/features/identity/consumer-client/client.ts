@@ -180,7 +180,6 @@ export interface ConsumerLoginInput {
 }
 
 export interface ConsumerRegisterInput {
-  readonly name?: string;
   readonly email: string;
   readonly password: string;
 }
@@ -908,7 +907,6 @@ function createConsumerClientInternal(options: ConsumerClientTestOptions): Consu
           body: {
             email: input.email,
             password: input.password,
-            ...(input.name === undefined ? {} : { name: input.name }),
           },
         });
         if (response.data === undefined) {

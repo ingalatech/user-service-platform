@@ -21,9 +21,11 @@ export interface CompatFinding {
 
 const HTTP_METHODS = ['get', 'post', 'put', 'delete', 'patch', 'head', 'options', 'trace'];
 
-// Tickets #365 and #405 intentionally retire security-sensitive and
-// cookie-era contracts. Keep these removals explicit; all other V1 removals
-// remain breaking.
+// Tickets #365 and #405 retire security-sensitive and cookie-era contracts.
+// Ticket #408 retires only V2 registration and narrows the V1 registration
+// body by removing its legacy `name` property and allowing no extra fields.
+// Keep these exact retirements explicit; all other contract changes remain
+// breaking.
 const APPROVED_RETIREMENTS = new Set([
   'POST /v1/auth/admin/bootstrap',
   'AdminBootstrapResult',
@@ -42,6 +44,12 @@ const APPROVED_RETIREMENTS = new Set([
   'GoogleLoginResult',
   'GoogleRedirectStartRequest',
   'GoogleRedirectStartResult',
+  'POST /v2/auth/register',
+  'POST /v1/auth/register request.name',
+  'POST /v1/auth/register request.additionalProperties',
+  'schema RegisterRequest.name',
+  'schema RegisterRequest.additionalProperties',
+  'RegisterWithoutNameRequest',
 ]);
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -220,6 +228,7 @@ function compareSchemas(
   const nextProperties = asRecord(next.properties) ?? {};
   for (const name of Object.keys(baseProperties)) {
     if (!(name in nextProperties)) {
+      if (APPROVED_RETIREMENTS.has(`${where}.${name}`)) continue;
       findings.push({
         breaking: true,
         message: `Breaking change at ${where}: property '${name}' was removed.`,
@@ -288,6 +297,7 @@ function compareSchemas(
   for (const keyword of new Set([...Object.keys(base), ...Object.keys(next)])) {
     if (structural.has(keyword) || annotations.has(keyword) || loosenedRequestConstraint(keyword))
       continue;
+    if (APPROVED_RETIREMENTS.has(`${where}.${keyword}`)) continue;
     if (JSON.stringify(base[keyword]) !== JSON.stringify(next[keyword]))
       findings.push({
         breaking: true,

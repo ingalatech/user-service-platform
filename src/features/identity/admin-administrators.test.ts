@@ -154,7 +154,6 @@ async function createAdministrator(input: {
 
 async function verifiedReaderCookie(email: string): Promise<string> {
   const register = await post('/v1/auth/register', {
-    name: 'Reader Caller',
     email,
     password: 'Correct-horse-43',
   });

@@ -7,6 +7,18 @@ or frontend repository change is part of this slice.
 
 ## Public surface
 
+Reader password registration uses only `POST /v1/auth/register` with the
+strict JSON body `{ "email": "…", "password": "…" }`. It rejects `name` and
+other extra fields, creates no Reader session/cookie, and schedules email
+verification according to the effective Auth Policy. Account Details remain
+unset at registration; collect optional account data through their own
+operations. The retired `/v2/auth/register` path has no route or CORS grant.
+
+For protected Reader requests, send `Authorization: Bearer` with
+`credentials: "omit"`. There is no Reader cookie fallback. Refresh and logout
+use the opaque renewal credential. Registration and password recovery do not
+require a session.
+
 - `createConsumerClient()` creates the shared deployment-scoped controller and
   is the supported entry point. Its returned `ConsumerClient` is the consumer
   interface; storage, JWKS-cache construction, signature verification and
@@ -95,9 +107,18 @@ server sign-out.
 | Shared editorial HTML        | Public consumer CDN                 | Identical for all readers.                 |
 | `GET /v1/auth/jwks`          | `public, max-age=300`               | Public keys only.                          |
 | `POST /v1/auth/reader-state` | `private, no-store`                 | Live-session issue/refresh.                |
-| `/v1/me`, account APIs       | `private, no-store`                 | Reader Bearer session authority.           |
+| `/v1/me`, Account Details    | `private, no-store`                 | Reader Bearer session authority.           |
 | Verified Reader State/JWKS   | Versioned deployment `localStorage` | Presentation state/public keys only.       |
 | Cross-tab marker             | Versioned deployment `localStorage` | Credential-free replacement/logout signal. |
+
+## Reader profile photo
+
+Display a published photo from `GET /v1/account-photo/{photoId}` without a
+session. A Reader explicitly publishes a photo by uploading it with their
+Bearer session. Only the owner may replace or remove it. Photos uploaded
+before publication support stay private; old public URLs stop serving the
+photo after replacement or removal. The backing bucket and Account Details
+stay private. See [Account Photo storage and publication](account-photos.md).
 
 ## Explicit boundary
 
@@ -138,6 +159,6 @@ The exchange is CORS-enabled for exact registered origins and requires no
 cross-site cookie. Do not place the verifier in the form action, query string,
 or any other URL. The legacy JSON `POST /v1/auth/google/redirect` start endpoint
 is retired; use the top-level navigation contract above. Password login, GIS,
-Google Redirect completion, Account Details, Account Photo and Google linking
+Google Redirect completion, Account Details, photo mutations and Google linking
 all use the same Reader Bearer session contract. The OAuth Redirect browser-
 binding cookie remains temporary and is not a Reader API credential.

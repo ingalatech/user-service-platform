@@ -89,7 +89,7 @@ async function registerReader(email = 'deletion-reader@example.com'): Promise<{
   readonly cookie: string;
 }> {
   const registered = await request('/v1/auth/register', 'POST', {
-    body: { name: 'Deletion Reader', email, password: 'Correct-horse-42' },
+    body: { email, password: 'Correct-horse-42' },
   });
   expect(registered.status).toBe(201);
   const identity = (await registered.json()) as { id: string };
@@ -110,7 +110,7 @@ async function registerReader(email = 'deletion-reader@example.com'): Promise<{
 
 async function registerUnverifiedReader(email: string): Promise<string> {
   const registered = await request('/v1/auth/register', 'POST', {
-    body: { name: 'Unverified Reader', email, password: 'Correct-horse-42' },
+    body: { email, password: 'Correct-horse-42' },
   });
   expect(registered.status).toBe(201);
   const identity = (await registered.json()) as { id: string };

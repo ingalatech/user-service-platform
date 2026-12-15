@@ -179,7 +179,7 @@ describe('Reader State consumer client', () => {
       fetchImpl: network.fetchImpl,
     });
 
-    await first.register({ name: 'Ada', email: 'ada@example.com', password: 'Correct-horse-41' });
+    await first.register({ email: 'ada@example.com', password: 'Correct-horse-41' });
     await first.verifyEmail(await verificationToken());
     const authenticated = await first.login({
       email: 'ada@example.com',
@@ -238,7 +238,7 @@ describe('Reader State consumer client', () => {
       fetchImpl,
       nowSeconds: () => nowSeconds,
     });
-    await client.register({ name: 'Ada', email: 'ada@example.com', password: 'Correct-horse-41' });
+    await client.register({ email: 'ada@example.com', password: 'Correct-horse-41' });
     await client.verifyEmail(await verificationToken());
     await client.login({ email: 'ada@example.com', password: 'Correct-horse-41' });
 
@@ -273,7 +273,7 @@ describe('Reader State consumer client', () => {
       broadcast: null,
       fetchImpl: network.fetchImpl,
     });
-    await client.register({ name: 'Ada', email: 'ada@example.com', password: 'Correct-horse-41' });
+    await client.register({ email: 'ada@example.com', password: 'Correct-horse-41' });
     await client.verifyEmail(await verificationToken());
     await client.login({ email: 'ada@example.com', password: 'Correct-horse-41' });
 
@@ -301,7 +301,7 @@ describe('Reader State consumer client', () => {
       fetchImpl: () => Promise.reject(new Error('socket detail must not escape')),
     });
     const operations = [
-      () => client.register({ name: 'Ada', email: 'ada@example.com', password: 'password-41' }),
+      () => client.register({ email: 'ada@example.com', password: 'password-41' }),
       () => client.verifyEmail('verification-token'),
       () => client.requestVerification('ada@example.com'),
       () => client.requestPasswordReset('ada@example.com'),
@@ -359,7 +359,7 @@ describe('Reader State consumer client', () => {
       broadcast: null,
       fetchImpl: network.fetchImpl,
     });
-    await client.register({ name: 'Ada', email: 'ada@example.com', password: 'Correct-horse-41' });
+    await client.register({ email: 'ada@example.com', password: 'Correct-horse-41' });
     await client.verifyEmail(await verificationToken());
     await client.login({ email: 'ada@example.com', password: 'Correct-horse-41' });
 
@@ -403,7 +403,6 @@ describe('Reader State consumer client', () => {
     });
 
     await client.register({
-      name: 'Ada',
       email: 'logout@example.com',
       password: 'Correct-horse-41',
     });
@@ -539,7 +538,7 @@ describe('Reader State consumer client', () => {
         broadcast: null,
         fetchImpl: network.fetchImpl,
       });
-      await setup.register({ name: 'Ada', email: 'ada@example.com', password: 'Correct-horse-41' });
+      await setup.register({ email: 'ada@example.com', password: 'Correct-horse-41' });
       await setup.verifyEmail(await verificationToken());
       const authenticated = await setup.login({
         email: 'ada@example.com',
@@ -598,10 +597,9 @@ describe('Reader State consumer client', () => {
       broadcast,
       fetchImpl: network.fetchImpl,
     });
-    await setup.register({ name: 'Ada', email: 'ada@example.com', password: 'Correct-horse-41' });
+    await setup.register({ email: 'ada@example.com', password: 'Correct-horse-41' });
     await setup.verifyEmail(await verificationToken());
     await setup.register({
-      name: 'Grace',
       email: 'grace@example.com',
       password: 'Correct-horse-42',
     });
@@ -717,7 +715,7 @@ describe('Reader State consumer client', () => {
       broadcast,
       fetchImpl: network.fetchImpl,
     });
-    await first.register({ name: 'Ada', email: 'ada@example.com', password: 'Correct-horse-41' });
+    await first.register({ email: 'ada@example.com', password: 'Correct-horse-41' });
     await first.verifyEmail(await verificationToken());
     await first.login({ email: 'ada@example.com', password: 'Correct-horse-41' });
 
@@ -805,7 +803,7 @@ describe('Reader State consumer client', () => {
       broadcast,
       fetchImpl: network.fetchImpl,
     });
-    await first.register({ name: 'Ada', email: 'ada@example.com', password: 'Correct-horse-41' });
+    await first.register({ email: 'ada@example.com', password: 'Correct-horse-41' });
     await first.verifyEmail(await verificationToken());
     await first.login({ email: 'ada@example.com', password: 'Correct-horse-41' });
 

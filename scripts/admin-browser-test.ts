@@ -949,14 +949,14 @@ export async function runAdminBrowserTest(): Promise<void> {
     const regular = 'qa-user@example.com';
     const unverified = 'qa-unverified@example.com';
     const lifecycleReader = 'qa-lifecycle-reader@example.com';
-    for (const [path, name, email] of [
-      ['/v1/auth/register', 'QA User', regular],
-      ['/v1/auth/register', 'QA Unverified', unverified],
+    for (const [path, email] of [
+      ['/v1/auth/register', regular],
+      ['/v1/auth/register', unverified],
     ]) {
       const response = await http(path ?? '', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name, email, password }),
+        body: JSON.stringify({ email, password }),
       });
       assert(response.status === 201, 'fixture created through public HTTP');
       await response.arrayBuffer();
@@ -2550,7 +2550,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       const response = await http('/v1/auth/register', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name: `QA List ${String(i)}`, email, password }),
+        body: JSON.stringify({ email, password }),
       });
       assert(response.status === 201, 'list fixture created through public HTTP');
       await response.arrayBuffer();
@@ -3206,7 +3206,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     const deletedRegistration = await http('/v1/auth/register', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'QA Deleted', email: deletedEmail, password }),
+      body: JSON.stringify({ email: deletedEmail, password }),
     });
     assert(deletedRegistration.status === 201, 'deleted User fixture created');
     await deletedRegistration.arrayBuffer();
@@ -3236,7 +3236,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     const lifecycleRegistration = await http('/v1/auth/register', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'QA Lifecycle Reader', email: lifecycleReader, password }),
+      body: JSON.stringify({ email: lifecycleReader, password }),
     });
     assert(lifecycleRegistration.status === 201, 'lifecycle Reader fixture created');
     await lifecycleRegistration.arrayBuffer();
@@ -3354,7 +3354,6 @@ export async function runAdminBrowserTest(): Promise<void> {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        name: 'QA Email Change Reader',
         email: emailChangeReaderEmail,
         password,
       }),
@@ -5713,7 +5712,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     const registeredErasureReader = await http('/v1/auth/register', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'QA Erasure Reader', email: erasureEmail, password }),
+      body: JSON.stringify({ email: erasureEmail, password }),
     });
     assert(registeredErasureReader.status === 201, 'erasure Reader fixture registers over HTTP');
     await registeredErasureReader.arrayBuffer();

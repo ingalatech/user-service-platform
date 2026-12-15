@@ -165,9 +165,8 @@ async function verifyEmailAddress(email: string, administrator = false): Promise
   expect(verifyRes.status).toBe(200);
 }
 
-async function registerVerifiedUser(name: string, email: string): Promise<void> {
+async function registerVerifiedUser(email: string): Promise<void> {
   const registerRes = await post('/v1/auth/register', {
-    name,
     email,
     password: 'Correct-horse-41',
   });
@@ -202,7 +201,7 @@ async function bootstrapVerifiedAdmin(
 async function verifiedRegularCookie(
   email = 'ordinary@example.com',
 ): Promise<{ cookie: string; userId: string }> {
-  await registerVerifiedUser('Ordinary User', email);
+  await registerVerifiedUser(email);
   const loginRes = await post('/v1/auth/reader-session/login', {
     email,
     password: 'Correct-horse-41',
@@ -216,13 +215,8 @@ async function verifiedRegularCookie(
   return { cookie: accessToken, userId: await userIdForCookie(accessToken) };
 }
 
-async function registerUnverifiedReader(
-  name: string,
-  email: string,
-  adminCookie: string,
-): Promise<string> {
+async function registerUnverifiedReader(email: string, adminCookie: string): Promise<string> {
   const register = await post('/v1/auth/register', {
-    name,
     email,
     password: 'Correct-horse-41',
   });
@@ -556,7 +550,6 @@ describe('Reader verification and recovery commands', () => {
   it('forces canonical email verification with an ETag precondition', async () => {
     const { cookie } = await bootstrapVerifiedAdmin('commands-admin@example.com');
     const register = await post('/v1/auth/register', {
-      name: 'Unverified Reader',
       email: 'unverified-reader@example.com',
       password: 'Correct-horse-41',
     });
@@ -622,7 +615,6 @@ describe('Reader verification and recovery commands', () => {
   it('accepts one verification message and applies the cooldown', async () => {
     const { cookie } = await bootstrapVerifiedAdmin('message-admin@example.com');
     const register = await post('/v1/auth/register', {
-      name: 'Message Reader',
       email: 'message-reader@example.com',
       password: 'Correct-horse-41',
     });
@@ -669,11 +661,7 @@ describe('Reader verification and recovery commands', () => {
 
   it('requires If-Match before force verification', async () => {
     const { cookie } = await bootstrapVerifiedAdmin('precondition-admin@example.com');
-    const readerId = await registerUnverifiedReader(
-      'No Precondition',
-      'no-precondition@example.com',
-      cookie,
-    );
+    const readerId = await registerUnverifiedReader('no-precondition@example.com', cookie);
 
     const res = await putWithCookie(`/v1/admin/users/${readerId}/email-verification`, cookie);
 
@@ -684,7 +672,6 @@ describe('Reader verification and recovery commands', () => {
   it('requires an idempotency key before requesting a message', async () => {
     const { cookie } = await bootstrapVerifiedAdmin('message-precondition-admin@example.com');
     const readerId = await registerUnverifiedReader(
-      'Message Precondition Reader',
       'message-precondition-reader@example.com',
       cookie,
     );
@@ -766,11 +753,7 @@ describe('Reader verification and recovery commands', () => {
 
   it('rejects a reused idempotency key with a different request fingerprint', async () => {
     const { cookie, adminId } = await bootstrapVerifiedAdmin('reused-key-admin@example.com');
-    const readerId = await registerUnverifiedReader(
-      'Reused Key Reader',
-      'reused-key-reader@example.com',
-      cookie,
-    );
+    const readerId = await registerUnverifiedReader('reused-key-reader@example.com', cookie);
     const now = Date.now();
     await workerEnv.DB.prepare(
       `INSERT INTO admin_idempotency_record
@@ -805,11 +788,7 @@ describe('Reader verification and recovery commands', () => {
 
   it('renews an expired idempotency record before accepting a fresh command', async () => {
     const { cookie, adminId } = await bootstrapVerifiedAdmin('expired-key-admin@example.com');
-    const readerId = await registerUnverifiedReader(
-      'Expired Key Reader',
-      'expired-key-reader@example.com',
-      cookie,
-    );
+    const readerId = await registerUnverifiedReader('expired-key-reader@example.com', cookie);
     const path = `/v1/admin/users/${readerId}/email-verification/messages`;
     mailer.clear();
 
@@ -865,11 +844,7 @@ describe('Reader verification and recovery commands', () => {
 
   it('replays a concurrent same-key claim instead of reporting a cooldown', async () => {
     const { cookie } = await bootstrapVerifiedAdmin('same-key-admin@example.com');
-    const readerId = await registerUnverifiedReader(
-      'Same Key Reader',
-      'same-key-reader@example.com',
-      cookie,
-    );
+    const readerId = await registerUnverifiedReader('same-key-reader@example.com', cookie);
     const path = `/v1/admin/users/${readerId}/email-verification/messages`;
 
     const results = await Promise.all([
@@ -883,11 +858,7 @@ describe('Reader verification and recovery commands', () => {
 
   it('reclaims a stale pending workflow for the same idempotency key', async () => {
     const { cookie } = await bootstrapVerifiedAdmin('stale-claim-admin@example.com');
-    const readerId = await registerUnverifiedReader(
-      'Stale Claim Reader',
-      'stale-claim-reader@example.com',
-      cookie,
-    );
+    const readerId = await registerUnverifiedReader('stale-claim-reader@example.com', cookie);
     const path = `/v1/admin/users/${readerId}/email-verification/messages`;
     failScheduling = true;
     try {
@@ -918,11 +889,7 @@ describe('Reader verification and recovery commands', () => {
 
   it('does not let a different key replace a failed message token', async () => {
     const { cookie } = await bootstrapVerifiedAdmin('failed-key-owner-admin@example.com');
-    const readerId = await registerUnverifiedReader(
-      'Failed Key Owner Reader',
-      'failed-key-owner-reader@example.com',
-      cookie,
-    );
+    const readerId = await registerUnverifiedReader('failed-key-owner-reader@example.com', cookie);
     const path = `/v1/admin/users/${readerId}/email-verification/messages`;
     failScheduling = true;
     try {
@@ -971,11 +938,7 @@ describe('Reader verification and recovery commands', () => {
 
   it('emits a new email-verified event after the canonical email changes', async () => {
     const { cookie } = await bootstrapVerifiedAdmin('email-change-admin@example.com');
-    const readerId = await registerUnverifiedReader(
-      'Email Change Reader',
-      'email-change-reader@example.com',
-      cookie,
-    );
+    const readerId = await registerUnverifiedReader('email-change-reader@example.com', cookie);
     const path = `/v1/admin/users/${readerId}/email-verification`;
     const first = await putWithCookie(path, cookie, { 'if-match': '"1"' });
     expect(first.status).toBe(200);
@@ -1012,7 +975,7 @@ describe('Reader verification and recovery commands', () => {
     const now = Date.now();
     for (const state of ['disabled', 'suspended']) {
       const email = `${state}-reader@example.com`;
-      const readerId = await registerUnverifiedReader(`${state} Reader`, email, cookie);
+      const readerId = await registerUnverifiedReader(email, cookie);
       await workerEnv.DB.prepare(
         `INSERT INTO reader_access_state (user_id, state, revision, updated_at)
          VALUES (?, ?, 2, ?)`,
@@ -1063,11 +1026,7 @@ describe('Reader verification and recovery commands', () => {
 
   it('returns an observable 503 over HTTP and retries the same key', async () => {
     const { cookie } = await bootstrapVerifiedAdmin('http-failure-admin@example.com');
-    const readerId = await registerUnverifiedReader(
-      'HTTP Failure Reader',
-      'http-failure-reader@example.com',
-      cookie,
-    );
+    const readerId = await registerUnverifiedReader('http-failure-reader@example.com', cookie);
     const path = `/v1/admin/users/${readerId}/email-verification/messages`;
     failScheduling = true;
     try {
@@ -1085,11 +1044,7 @@ describe('Reader verification and recovery commands', () => {
 
   it('returns 202 when an accepted provider task fails later', async () => {
     const { cookie } = await bootstrapVerifiedAdmin('provider-failure-admin@example.com');
-    const readerId = await registerUnverifiedReader(
-      'Provider Failure Reader',
-      'provider-failure-reader@example.com',
-      cookie,
-    );
+    const readerId = await registerUnverifiedReader('provider-failure-reader@example.com', cookie);
     const providerFailure = vi
       .spyOn(mailer, 'sendVerificationEmail')
       .mockRejectedValue(new Error('provider failed'));
@@ -1109,11 +1064,7 @@ describe('Reader verification and recovery commands', () => {
 
   it('expires an unreadable retry envelope instead of blocking the Reader', async () => {
     const { cookie } = await bootstrapVerifiedAdmin('rotated-envelope-admin@example.com');
-    const readerId = await registerUnverifiedReader(
-      'Rotated Envelope Reader',
-      'rotated-envelope-reader@example.com',
-      cookie,
-    );
+    const readerId = await registerUnverifiedReader('rotated-envelope-reader@example.com', cookie);
     const path = `/v1/admin/users/${readerId}/email-verification/messages`;
     failScheduling = true;
     try {
@@ -1159,11 +1110,7 @@ describe('Reader verification and recovery commands', () => {
 
   it('stores the stable route template rather than the raw request pathname', async () => {
     const { cookie, adminId } = await bootstrapVerifiedAdmin('template-admin@example.com');
-    const readerId = await registerUnverifiedReader(
-      'Template Reader',
-      'template-reader@example.com',
-      cookie,
-    );
+    const readerId = await registerUnverifiedReader('template-reader@example.com', cookie);
     const res = await postWithCookie(
       `/v1/admin/users/${readerId}/email-verification/messages`,
       {},
@@ -1186,7 +1133,6 @@ describe('Reader verification and recovery commands', () => {
   it('allows only one concurrent force-verification CAS winner', async () => {
     const { cookie } = await bootstrapVerifiedAdmin('cas-admin@example.com');
     const register = await post('/v1/auth/register', {
-      name: 'CAS Reader',
       email: 'cas-reader@example.com',
       password: 'Correct-horse-41',
     });
@@ -1216,7 +1162,6 @@ describe('Reader verification and recovery commands', () => {
   it('serializes force verification against a pending verification message', async () => {
     const { cookie } = await bootstrapVerifiedAdmin('force-message-race-admin@example.com');
     const readerId = await registerUnverifiedReader(
-      'Force Message Race Reader',
       'force-message-race-reader@example.com',
       cookie,
     );
@@ -1248,7 +1193,6 @@ describe('Reader verification and recovery commands', () => {
   it('allows only one concurrent message cooldown claimant', async () => {
     const { cookie } = await bootstrapVerifiedAdmin('cooldown-race-admin@example.com');
     const register = await post('/v1/auth/register', {
-      name: 'Cooldown Race Reader',
       email: 'cooldown-race-reader@example.com',
       password: 'Correct-horse-41',
     });
@@ -1269,7 +1213,6 @@ describe('Reader verification and recovery commands', () => {
   it('replays an accepted idempotent response after the Reader disappears', async () => {
     const { cookie } = await bootstrapVerifiedAdmin('replay-admin@example.com');
     const register = await post('/v1/auth/register', {
-      name: 'Replay Reader',
       email: 'replay-reader@example.com',
       password: 'Correct-horse-41',
     });
@@ -1373,7 +1316,6 @@ describe('Reader verification and recovery commands', () => {
   it('returns a scheduling failure synchronously and retries the same idempotency key', async () => {
     const { cookie, adminId } = await bootstrapVerifiedAdmin('failure-admin@example.com');
     const register = await post('/v1/auth/register', {
-      name: 'Failure Reader',
       email: 'failure-reader@example.com',
       password: 'Correct-horse-41',
     });
@@ -1467,7 +1409,6 @@ describe('Reader verification and recovery commands', () => {
     expect(scheduledWorkflow?.retry_payload).toBeNull();
 
     const secondRegister = await post('/v1/auth/register', {
-      name: 'Disappearing Failure Reader',
       email: 'disappearing-failure-reader@example.com',
       password: 'Correct-horse-41',
     });

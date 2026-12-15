@@ -320,7 +320,6 @@ export default {
         'sec-fetch-site': 'same-site',
       },
       body: JSON.stringify({
-        name: 'HTTP CORS Regression',
         email: 'http-cors-regression@example.com',
         password: 'Isolated-consumer-credential-41',
       }),
@@ -343,7 +342,7 @@ export default {
       const response = await fetch(service + '/v1/auth/register', {
         method: 'POST', credentials: 'include',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name: 'Consumer Browser', email, password })
+        body: JSON.stringify({ email, password })
       });
       await response.text();
       return { registerStatus: response.status };
@@ -375,9 +374,9 @@ export default {
       'actual verify-email from the approved origin succeeds',
     );
 
-    phase = 'versioned no-name registration strictness';
+    phase = 'email-only v1 registration strictness';
 
-    console.info('Consumer CORS browser phase: versioned no-name registration strictness');
+    console.info('Consumer CORS browser phase: email-only v1 registration strictness');
     const rejectedNameEmail = 'consumer-v2-name-rejected@example.com';
     const rejectedName = await page.evaluate<{
       readonly status: number;
@@ -385,7 +384,7 @@ export default {
     }>(
       `(async () => {
       const service = ${JSON.stringify(serviceBase)};
-      const response = await fetch(service + '/v2/auth/register', {
+      const response = await fetch(service + '/v1/auth/register', {
         method: 'POST', credentials: 'include',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -403,7 +402,7 @@ export default {
     );
     assert(
       rejectedName.status === 400 && rejectedName.code === 'bad-request',
-      'V2 rejects public name from the approved browser origin',
+      'v1 rejects the legacy public name from the approved browser origin',
     );
     const rejectedNameLogin = await page.evaluate<{
       readonly status: number;
@@ -425,18 +424,18 @@ export default {
     );
     assert(
       rejectedNameLogin.status === 401 && rejectedNameLogin.code === 'invalid-credentials',
-      'V2 name rejection creates no User',
+      'v1 name rejection creates no User',
     );
 
-    phase = 'versioned no-name registration from approved browser origin';
+    phase = 'email-only v1 registration from approved browser origin';
 
     console.info(
-      'Consumer CORS browser phase: versioned no-name registration from approved browser origin',
+      'Consumer CORS browser phase: email-only v1 registration from approved browser origin',
     );
     const versionedEmail = 'consumer-v2-browser@example.com';
     const versionedRegistration = await page.evaluate<VersionedRegisterResult>(`(async () => {
       const service = ${JSON.stringify(serviceBase)};
-      const response = await fetch(service + '/v2/auth/register', {
+      const response = await fetch(service + '/v1/auth/register', {
         method: 'POST', credentials: 'include',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -454,20 +453,20 @@ export default {
     })()`);
     assert(
       versionedRegistration.registerStatus === 201,
-      'V2 credentialed POST and automatic CORS preflight succeed in Chromium',
+      'v1 credentialed POST and automatic CORS preflight succeed in Chromium',
     );
     assert(
       versionedRegistration.responseKeys.join(',') === 'email,emailVerified,id' &&
         versionedRegistration.email === versionedEmail &&
         versionedRegistration.emailVerified === false,
-      'V2 returns only the application-owned unverified identity projection',
+      'v1 returns only the application-owned unverified identity projection',
     );
 
     const versionedMailResponse = await http('/__fixture/verification-mail');
     const versionedMail = (await versionedMailResponse.json()) as { token?: unknown };
     assert(
       versionedMailResponse.ok && typeof versionedMail.token === 'string',
-      'V2 verification message captured',
+      'v1 verification message captured',
     );
     const versionedLifecycle = await page.evaluate<{
       readonly verifyStatus: number;
@@ -647,7 +646,7 @@ export default {
       }
       let registerV2 = 'resolved';
       try {
-        const response = await fetch(service + '/v2/auth/register', {
+        const response = await fetch(service + '/v1/auth/register', {
           method: 'POST', credentials: 'include', headers: json,
           body: JSON.stringify({
             email: ${JSON.stringify(hostileV2Email)},
@@ -674,9 +673,9 @@ export default {
       body: JSON.stringify({ email: hostileV2Email, password }),
     });
     assert(
-      hostileV2Request.status === 403 &&
+      hostileV2Request.status === 404 &&
         hostileV2Request.headers.get('access-control-allow-origin') === null,
-      'V2 cookie mutation guard rejects the hostile Origin',
+      'retired v2 registration has no route or CORS grant',
     );
     await hostileV2Request.arrayBuffer();
     const hostileV2Login = await http('/v1/auth/reader-session/login', {
@@ -687,7 +686,7 @@ export default {
     const hostileV2LoginBody = (await hostileV2Login.json()) as { code?: unknown };
     assert(
       hostileV2Login.status === 401 && hostileV2LoginBody.code === 'invalid-credentials',
-      'hostile V2 registration created no User',
+      'retired v2 registration created no User',
     );
 
     await context.close();

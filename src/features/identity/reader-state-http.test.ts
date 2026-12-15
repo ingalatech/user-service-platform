@@ -92,7 +92,6 @@ function resetTokenFromLastMessage(): string {
 
 async function registerVerifyLogin(email: string): Promise<string> {
   await post('/v1/auth/register', {
-    name: 'Token User',
     email,
     password: 'Correct-horse-41',
   });
@@ -398,7 +397,6 @@ describe('POST /v1/auth/reader-state tracer bullet', () => {
     // Registered but unverified: login itself stays blocked, and no session
     // exists to mint from.
     await post('/v1/auth/register', {
-      name: 'Unverified',
       email: 'unverified@example.com',
       password: 'Correct-horse-41',
     });

@@ -37,7 +37,7 @@ describe('unhandled routes', () => {
     const reader = await createApp().request('/v1/auth/register', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: '', email: 'invalid', password: '' }),
+      body: JSON.stringify({ email: 'invalid', password: '' }),
     });
 
     expect(admin.status).toBe(400);

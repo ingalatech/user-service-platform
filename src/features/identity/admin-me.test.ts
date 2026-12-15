@@ -129,7 +129,6 @@ async function verifiedAdminCookie(): Promise<string> {
 
 async function verifiedRegularCookie(): Promise<string> {
   const registerRes = await post('/v1/auth/register', {
-    name: 'Ordinary User',
     email: 'ordinary@example.com',
     password: 'Correct-horse-41',
   });

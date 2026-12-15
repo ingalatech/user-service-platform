@@ -8,7 +8,6 @@ import { createHealthRouter } from './features/health/index.js';
 import {
   createAuthActionsRouter,
   createIdentityRouter,
-  createIdentityV2Router,
   type IdentityRouterOptions,
 } from './features/identity/index.js';
 import { openApiConfig } from './openapi.js';
@@ -172,9 +171,6 @@ export function createApp(identityOptions: IdentityRouterOptions = {}) {
 
   app.route('/v1', createHealthRouter());
   app.route('/v1', createIdentityRouter(identityOptions));
-  // ADR-0007 versioned transition: only the no-public-name registration
-  // operation is mounted in V2; the accepted V1 Identity surface is unchanged.
-  app.route('/v2', createIdentityV2Router(identityOptions));
   // Service-owned fallback browser action pages (ticket #77). Plain HTML
   // handlers outside the versioned JSON API: they complete through the
   // existing POST `/v1` contracts and never enter the OpenAPI document.

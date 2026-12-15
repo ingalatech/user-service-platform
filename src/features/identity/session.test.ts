@@ -133,7 +133,6 @@ describe('sandbox-like anonymous session reads (ticket #93)', () => {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          name: 'Sandbox Probe',
           email: 'sandbox-probe@example.com',
           password: 'Correct-horse-41',
         }),
@@ -251,7 +250,6 @@ describe('sandbox-like anonymous session reads (ticket #93)', () => {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          name: 'Mail Guard',
           email: 'mail-guard@example.com',
           password: 'Correct-horse-41',
         }),
@@ -334,7 +332,6 @@ describe('sandbox-like anonymous session reads (ticket #93)', () => {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
-            name: 'Lazy Session Probe',
             email: 'lazy-session-probe@example.com',
             password: 'Correct-horse-41',
           }),
@@ -399,7 +396,6 @@ describe('sandbox-like anonymous session reads (ticket #93)', () => {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          name: 'Session Phase Probe',
           email: 'session-phase@example.com',
           password: 'Correct-horse-41',
         }),

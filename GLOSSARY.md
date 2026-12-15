@@ -182,11 +182,12 @@ State, an Administrator credential or an Access Token for another resource.
 
 ### Account Photo
 
-An optional private image uploaded by its User in JPEG, PNG or WebP format. The
-binary is stored in R2; D1 stores its private object key and lifecycle metadata,
-while Better Auth's `user.image` contains only an opaque `/v1/account-photo/…`
-service reference. Upload, read and removal require the current authoritative
-session of the owning User; Reader State is never photo authority.
+An optional image that represents a User on the consuming site. For Readers,
+the product contract is public visibility once published, with upload,
+replacement and removal reserved for the authenticated owner. A public photo
+does not make the rest of the User's account details public. See the
+[consumer handoff](docs/operations/consumer-client.md#reader-profile-photo)
+for the current implementation status.
 
 ### Profile
 
@@ -365,12 +366,11 @@ The user-facing verification/reset link delivered by transactional auth mail. It
 ### Consumer Origin
 
 An exact, deployment-configured browser document origin (scheme + host + port,
-no wildcard) that is allowed to call the service directly with credentialed
-CORS for the consumer identity operations. It is distinct from a gateway
+no wildcard) that is allowed to call the service directly via CORS for
+consumer identity operations. It is distinct from a gateway
 origin and from the service origin; CORS grants browser read permission only
-and never replaces Origin/Fetch Metadata mutation authorization. The
-service-only renewal session cookie is host-only to the service hostname and
-is never shared with the consumer origin.
+and never replaces Origin/Fetch Metadata mutation authorization. Protected
+Reader operations use a Bearer JWT, not a session cookie.
 
 ### Authenticated User
 
@@ -382,11 +382,10 @@ The stable application-facing session data available to authenticated feature sl
 
 ### Authoritative Session
 
-The live, store-backed Better Auth session carried only by the service-hosted,
-host-only HttpOnly cookie. It is the credential for account and administration
-operations and for issuing Reader State or future Access Tokens. JavaScript
-cannot read it, and locally restored presentation state never proves it is
-active.
+The live, store-backed session that determines whether authenticated access
+remains valid. Reader requests prove their link to it with a Reader Bearer JWT;
+administration uses a separate session and cookie. Locally restored presentation
+state never proves a session is active.
 
 ### Reader State
 

@@ -418,9 +418,7 @@ export default {
     await installClient(page, bundle);
     const registered = await browserJson(
       page,
-      outcomeOf(
-        `client.register({ name: 'Fixture Reader', email: '${email}', password: '${password}' })`,
-      ),
+      outcomeOf(`client.register({ email: '${email}', password: '${password}' })`),
     );
     assert(asRecord(registered)?.ok === true, 'register through typed API');
     const verifyLatestEmail = async (): Promise<void> => {
@@ -587,7 +585,7 @@ export default {
     const workspaceRegistered = await browserJson(
       page,
       outcomeOf(
-        `client.register({ name: 'Workspace Reader', email: '${workspaceEmail}', password: '${workspacePassword}' })`,
+        `client.register({ email: '${workspaceEmail}', password: '${workspacePassword}' })`,
       ),
     );
     assert(
@@ -817,9 +815,7 @@ export default {
     const otherEmail = 'fixture-second@example.com';
     const otherRegistered = await browserJson(
       page,
-      outcomeOf(
-        `client.register({ name: 'Second Reader', email: '${otherEmail}', password: '${password}' })`,
-      ),
+      outcomeOf(`client.register({ email: '${otherEmail}', password: '${password}' })`),
     );
     assert(asRecord(otherRegistered)?.ok === true, 'second registration');
     await verifyLatestEmail();
