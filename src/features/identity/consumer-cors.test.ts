@@ -373,6 +373,39 @@ describe('public consumer operation CORS responses', () => {
 });
 
 describe('consumer CORS preflight', () => {
+  it('does not grant retired auth routes and preserves GIS JWT preflights', async () => {
+    const overrides = { AUTH_CONSUMER_ORIGINS: CONSUMER_ORIGIN };
+    const preflight = (path: string) =>
+      options(
+        path,
+        {
+          origin: CONSUMER_ORIGIN,
+          'access-control-request-method': 'POST',
+          'access-control-request-headers': 'content-type',
+        },
+        overrides,
+      );
+    const retiredPaths = [
+      '/v1/auth/login',
+      '/v1/auth/sign-out',
+      '/v1/auth/google/nonce',
+      '/v1/auth/google/login',
+      '/v1/auth/google/redirect',
+    ];
+
+    for (const path of retiredPaths) {
+      const response = await preflight(path);
+      expect(response.status, `${path} must not be preflight-approved`).not.toBe(204);
+      expect(response.headers.get('access-control-allow-origin'), path).toBeNull();
+    }
+
+    for (const path of ['/v1/auth/google/session/nonce', '/v1/auth/google/session']) {
+      const response = await preflight(path);
+      expect(response.status, `${path} remains an active GIS JWT route`).toBe(204);
+      expect(response.headers.get('access-control-allow-origin')).toBe(CONSUMER_ORIGIN);
+    }
+  });
+
   it('keeps redirect navigation preflight grants exact to the registered consumer origin', async () => {
     const localOrigin = 'http://localhost:4321';
     const overrides = { AUTH_CONSUMER_ORIGINS: localOrigin };
@@ -517,7 +550,7 @@ describe('consumer CORS preflight', () => {
     expect(badMethod.status).toBe(403);
 
     const badHeader = await options(
-      '/v1/auth/login',
+      '/v1/auth/reader-session/login',
       {
         origin: CONSUMER_ORIGIN,
         'access-control-request-method': 'POST',

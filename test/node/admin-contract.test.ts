@@ -396,8 +396,14 @@ describe('administration API contract', () => {
   it('keeps Reader and Administrator login and sign-out contracts separate', async () => {
     const doc = await document();
 
-    expect(doc.paths['/v1/auth/login']?.post?.operationId).toBe('loginIdentity');
-    expect(doc.paths['/v1/auth/sign-out']?.post?.operationId).toBe('signOutIdentity');
+    expect(doc.paths['/v1/auth/login']).toBeUndefined();
+    expect(doc.paths['/v1/auth/sign-out']).toBeUndefined();
+    expect(doc.paths['/v1/auth/reader-session/login']?.post?.operationId).toBe(
+      'loginReaderWithPasswordJwtSession',
+    );
+    expect(doc.paths['/v1/auth/reader-session/logout']?.post?.operationId).toBe(
+      'logoutReaderJwtSession',
+    );
     expect(doc.paths['/v1/admin/auth/login']?.post?.operationId).toBe('loginAdministrator');
     expect(doc.paths['/v1/admin/auth/sign-out']?.post?.operationId).toBe('signOutAdministrator');
     expect(doc.paths['/v1/me']?.get?.operationId).toBe('getCurrentUser');

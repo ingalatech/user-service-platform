@@ -50,14 +50,17 @@ describe('generated consumer contracts', () => {
 
     for (const operation of [
       'registerIdentity',
-      'loginIdentity',
+      'loginReaderWithPasswordJwtSession',
+      'refreshReaderJwtSession',
+      'logoutReaderJwtSession',
       'getCurrentUser',
-      'signOutIdentity',
       'issueReaderState',
       'getConsumerJwks',
     ]) {
       expect(generated).toContain(operation);
     }
+    expect(generated).not.toContain('loginIdentity');
+    expect(generated).not.toContain('signOutIdentity');
     for (const internal of ['hono', 'better-auth', 'drizzle-orm', 'drizzle-kit', 'D1Database']) {
       expect(generated).not.toContain(internal);
     }
