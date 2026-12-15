@@ -8,6 +8,7 @@ import { InMemoryAuthMailer } from './mailer.js';
 import { eraseReader } from './admin-reader-erasure.js';
 import { createIdentityRuntime } from './identity-runtime.js';
 import { seedAndLoginFixtureAdministrator } from '../../../test/fixtures/administrator.js';
+import { COMPILED_CONFIG_DEFINE_NAME, LOCAL_PROFILE } from '../../config/profiles.js';
 
 const workerEnv = env as typeof env & { readonly FILES: R2Bucket };
 const migrations = env.TEST_MIGRATIONS as D1Migration[];
@@ -23,7 +24,7 @@ function testEnv(
     DB: db,
     FILES: files,
     ENVIRONMENT: environment,
-    BETTER_AUTH_SECRET: 'synthetic-reader-erasure-test-secret',
+    BETTER_AUTH_SECRET: 'synthetic-reader-erasure-test-secret-32-plus',
     AUTH_REGISTRATION_ENABLED: 'true',
     AUTH_EMAIL_PASSWORD_ENABLED: 'true',
     AUTH_REQUIRE_EMAIL_VERIFICATION: 'true',
@@ -1791,6 +1792,103 @@ describe('Reader deletion-request HTTP workflow', () => {
       note: 'approval note',
     });
     expect(retried.status).toBe(200);
+  });
+
+  it('erases over HTTP in compiled sandbox without FILES only after D1 photo inventory is empty', async () => {
+    vi.stubGlobal(COMPILED_CONFIG_DEFINE_NAME, {
+      ...LOCAL_PROFILE,
+      ENVIRONMENT: 'sandbox',
+    });
+    try {
+      const administratorEmail = 'deletion-admin@example.com';
+      const administrator = await seedAndLoginFixtureAdministrator({
+        db: workerEnv.DB,
+        name: 'Deletion Admin',
+        email: administratorEmail,
+        password: 'Correct-horse-41',
+        login: async () =>
+          app.request(
+            'https://service.fixture.test/v1/admin/auth/login',
+            {
+              method: 'POST',
+              headers: {
+                origin: 'https://service.fixture.test',
+                'content-type': 'application/json',
+              },
+              body: JSON.stringify({ email: administratorEmail, password: 'Correct-horse-41' }),
+            },
+            testEnv(),
+          ),
+      });
+      const administratorCookie = administrator.cookie;
+      const readerId = await registerUnverifiedReader('erasure-sandbox-no-files@example.com');
+      const created = await app.request(
+        `https://service.fixture.test/v1/admin/users/${readerId}/deletion-requests`,
+        {
+          method: 'POST',
+          headers: {
+            cookie: administratorCookie,
+            origin: 'https://service.fixture.test',
+            'content-type': 'application/json',
+            'if-match': '"1"',
+            'idempotency-key': 'erasure-sandbox-no-files-create',
+          },
+          body: '{}',
+        },
+        testEnv(),
+      );
+      expect(created.status).toBe(201);
+      const deletion = (await created.json()) as { requestId: string; revision: number };
+      const cleanupId = crypto.randomUUID();
+      await workerEnv.DB.prepare(
+        `INSERT INTO user_photo_cleanup
+         (cleanup_id, user_id, object_key, state, created_at)
+         VALUES (?, ?, ?, 'pending', ?)`,
+      )
+        .bind(cleanupId, readerId, `account-photos/${crypto.randomUUID()}`, Date.now())
+        .run();
+
+      const envWithoutFiles: Env = {
+        DB: workerEnv.DB,
+        ENVIRONMENT: 'sandbox',
+        BETTER_AUTH_SECRET: 'synthetic-reader-erasure-test-secret-32-plus',
+        AUTH_REGISTRATION_ENABLED: 'true',
+        AUTH_EMAIL_PASSWORD_ENABLED: 'true',
+        AUTH_REQUIRE_EMAIL_VERIFICATION: 'true',
+      };
+      const eraseOverHttp = (key: string) =>
+        app.request(
+          `https://service.fixture.test/v1/admin/users/${readerId}/deletion-requests/${deletion.requestId}/erase`,
+          {
+            method: 'POST',
+            headers: {
+              cookie: administratorCookie,
+              origin: 'https://service.fixture.test',
+              'content-type': 'application/json',
+              'if-match': `"${String(deletion.revision)}"`,
+              'idempotency-key': key,
+            },
+            body: '{}',
+          },
+          envWithoutFiles,
+        );
+
+      const inventoryBlocked = await eraseOverHttp('erasure-sandbox-inventory-blocked');
+      const blockedProblem = (await inventoryBlocked.json()) as { code?: string };
+      expect(inventoryBlocked.status).toBe(409);
+      expect(blockedProblem.code).toBe('reader-erasure-blocked');
+      await workerEnv.DB.prepare('DELETE FROM user_photo_cleanup WHERE cleanup_id = ?')
+        .bind(cleanupId)
+        .run();
+
+      const erased = await eraseOverHttp('erasure-sandbox-no-files-complete');
+      expect(erased.status).toBe(200);
+      expect(
+        await workerEnv.DB.prepare('SELECT id FROM user WHERE id = ?').bind(readerId).first(),
+      ).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('erases a previously approved request with its current revision and rejects a stale confirmation', async () => {
