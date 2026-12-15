@@ -77,6 +77,7 @@ interface StoredPhoto {
   readonly content_type: string;
   readonly byte_length: number;
   readonly state: string;
+  readonly is_public: number;
 }
 
 interface PhotoSession {
@@ -402,7 +403,7 @@ async function currentStoredPhoto(
 ): Promise<StoredPhoto | null> {
   return db
     .prepare(
-      'SELECT photo_id, user_id, object_key, content_type, byte_length, state FROM "user_photo" WHERE user_id = ?1 AND photo_id = ?2',
+      'SELECT photo_id, user_id, object_key, content_type, byte_length, state, is_public FROM "user_photo" WHERE user_id = ?1 AND photo_id = ?2',
     )
     .bind(userId, photoId)
     .first<StoredPhoto>();
@@ -599,7 +600,7 @@ export function createAccountPhotoOperations(input: PhotoOperationsInput) {
       const statements = [
         input.db
           .prepare(
-            'INSERT INTO "user_photo" (photo_id, user_id, object_key, content_type, byte_length, state, created_at) VALUES (?1, ?2, ?3, ?4, ?5, \'uploading\', ?6)',
+            'INSERT INTO "user_photo" (photo_id, user_id, object_key, content_type, byte_length, state, is_public, created_at) VALUES (?1, ?2, ?3, ?4, ?5, \'uploading\', 1, ?6)',
           )
           .bind(
             photoId,
@@ -834,16 +835,20 @@ export function createAccountPhotoOperations(input: PhotoOperationsInput) {
   }
 
   async function read(headers: Headers, photoId: string): Promise<AccountPhotoReadOutcome> {
-    const session = await accountSession(input.runtime, input.db, headers);
-    if (session === null) return { kind: 'unauthenticated' };
-    const currentReference = readPhotoReference(session.image);
-    if (currentReference?.photoId !== photoId) {
-      return { kind: 'not-found' };
-    }
     if (input.files === undefined) return { kind: 'service-unavailable' };
     try {
-      const photo = await currentStoredPhoto(input.db, session.userId, photoId);
-      if (photo === null || (photo.state !== 'current' && photo.state !== 'staged')) {
+      const photo = await input.db
+        .prepare(
+          `SELECT photo.photo_id, photo.user_id, photo.object_key, photo.content_type,
+                  photo.byte_length, photo.state, photo.is_public
+           FROM "user_photo" AS photo
+           JOIN "user" AS owner ON owner.id = photo.user_id
+           WHERE photo.photo_id = ?1 AND photo.is_public = 1 AND photo.state = 'current'
+             AND owner.image = '/v1/account-photo/' || photo.photo_id`,
+        )
+        .bind(photoId)
+        .first<StoredPhoto>();
+      if (photo === null) {
         return { kind: 'not-found' };
       }
       const stored = await input.files.get(photo.object_key);
@@ -873,7 +878,7 @@ export function createAccountPhotoOperations(input: PhotoOperationsInput) {
     if (input.files === undefined) return 'service-unavailable';
     try {
       const photo = await currentStoredPhoto(input.db, session.userId, parsed.photoId);
-      if (photo === null || (photo.state !== 'current' && photo.state !== 'staged')) {
+      if (photo?.is_public !== 1 || photo.state !== 'current') {
         return 'missing';
       }
       const object = await input.files.head(photo.object_key);

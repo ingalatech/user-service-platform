@@ -1,0 +1,1 @@
+ALTER TABLE `user_photo` ADD `is_public` integer DEFAULT false NOT NULL;

@@ -1,13 +1,22 @@
-# Account Photo storage and validation (#247)
+# Account Photo storage, publication and validation (#247, #409)
 
 `POST /v1/account-photo` accepts one raw JPEG, PNG or WebP body with a known
 `Content-Length` no greater than 2 MiB, dimensions no greater than 8192 pixels
 per axis and no greater than 40,000,000 pixels total. The service streams it through a
-Cloudflare `FixedLengthStream` to the private `FILES` R2 binding. Better Auth's
-`user.image` stores only `/v1/account-photo/{photoId}`; a separate random R2
-object key and validated metadata remain in D1. `GET /v1/account-photo/{photoId}`
-and `DELETE /v1/account-photo` require the owner's live Better Auth session.
-Reader State and administrator sessions are not photo authority.
+Cloudflare `FixedLengthStream` to the private `FILES` R2 binding. The owner's
+explicit upload/replacement is publication consent for that newly uploaded
+photo; no existing photo is published by migration or by reading its URL.
+Better Auth's `user.image` stores only `/v1/account-photo/{photoId}`; a separate
+random R2 object key and validated metadata remain in D1. Anonymous
+`GET /v1/account-photo/{photoId}` serves only a published row that is still the
+Reader's current photo. It never looks up arbitrary R2 keys or returns account
+details. HTTP caching is disabled (`Cache-Control: no-store`) so a replaced or
+removed URL is not kept available from an intermediary cache. Mutations retire
+the old URL as soon as the authoritative account reference changes, before
+asynchronous object cleanup. Upload, replacement and removal require the
+owner's live Reader Bearer JWT; Reader State and Administrator sessions are not
+photo authority. D1 rows created before publication support remain private by
+default.
 
 The pinned Better Auth `updateUser` endpoint updates `user.image` by user ID but
 cannot compare the photo lease token or the image value observed by the lease

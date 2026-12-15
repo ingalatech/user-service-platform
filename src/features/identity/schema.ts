@@ -273,10 +273,10 @@ export const jwks = sqliteTable('jwks', {
   crv: text('crv'),
 });
 
-// Private R2-backed Account Photos (ticket #247, ADR-0003). Better Auth's
-// user.image contains only the opaque service route reference; the private R2
-// object key stays in D1. Superseded-object deletion is durable and retried by
-// the Worker scheduler rather than being a best-effort orphan-prone side effect.
+// R2-backed Account Photos (ticket #247, ADR-0003). The public flag is opt-in
+// only for new explicit owner uploads; existing rows remain private by default.
+// Better Auth's user.image contains only the opaque service route reference;
+// the R2 object key stays private in D1. Superseded-object deletion is durable.
 export const userPhoto = sqliteTable(
   'user_photo',
   {
@@ -288,6 +288,7 @@ export const userPhoto = sqliteTable(
     contentType: text('content_type').notNull(),
     byteLength: integer('byte_length').notNull(),
     state: text('state').notNull(),
+    isPublic: integer('is_public', { mode: 'boolean' }).notNull().default(false),
     createdAt: integer('created_at').notNull(),
     attemptCount: integer('attempt_count').notNull().default(0),
     nextAttemptAt: integer('next_attempt_at').notNull().default(0),

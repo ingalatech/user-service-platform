@@ -1251,7 +1251,7 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
   });
 
   router.openapi(getAccountPhotoRoute, async (c) => {
-    c.header('Cache-Control', 'private, no-store');
+    c.header('Cache-Control', 'no-store');
     const runtime = requestIdentityRuntime(c, override);
     const result = await createAccountPhotoOperations({
       runtime,
@@ -1261,10 +1261,8 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
         c.executionCtx.waitUntil(task);
       },
     }).read(c.req.raw.headers, c.req.valid('param').photoId);
-    if (result.kind === 'unauthenticated')
-      return problem(c, 401, 'unauthenticated', 'Unauthenticated', undefined, 'private, no-store');
     if (result.kind === 'not-found')
-      return problem(c, 404, 'not-found', 'Not Found', undefined, 'private, no-store');
+      return problem(c, 404, 'not-found', 'Not Found', undefined, 'no-store');
     if (result.kind === 'service-unavailable')
       return problem(
         c,
@@ -1297,7 +1295,7 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
       headers: {
         'Content-Type': result.contentType,
         'Content-Length': String(result.byteLength),
-        'Cache-Control': 'private, no-store',
+        'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
       },
     });

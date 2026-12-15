@@ -257,7 +257,7 @@ function upload(cookie: string, bytes: Uint8Array, contentType = 'image/jpeg'): 
 beforeAll(async () => applyD1Migrations(workerEnv.DB, testMigrations));
 
 describe('Account Photo HTTP boundary', () => {
-  it('streams an accepted image into private storage and exposes only its owner-authorized service reference', async () => {
+  it('publishes an explicitly uploaded image by opaque ID without exposing its account or R2 object', async () => {
     const cookie = await signedInUser();
     const payload = jpegPayload();
     const uploaded = await upload(cookie, payload);
@@ -275,13 +275,35 @@ describe('Account Photo HTTP boundary', () => {
     const photo = await request(details.image, { cookie });
     expect(photo.status).toBe(200);
     expect(photo.headers.get('content-type')).toBe('image/jpeg');
-    expect(photo.headers.get('cache-control')).toBe('private, no-store');
+    expect(photo.headers.get('cache-control')).toBe('no-store');
     expect(photo.headers.get('x-content-type-options')).toBe('nosniff');
     expect(new Uint8Array(await photo.arrayBuffer())).toEqual(payload);
 
     const otherOwner = await signedInUser();
-    expect((await request(details.image, { cookie: otherOwner })).status).toBe(404);
-    expect((await request(details.image)).status).toBe(401);
+    expect((await request(details.image, { cookie: otherOwner })).status).toBe(200);
+    const publicPhoto = await request(details.image);
+    expect(publicPhoto.status).toBe(200);
+    expect(new Uint8Array(await publicPhoto.arrayBuffer())).toEqual(payload);
+    expect((await request('/v1/account-details')).status).toBe(401);
+  });
+
+  it('does not publish a previously private photo merely because its ID is known', async () => {
+    const cookie = await signedInUser();
+    expect((await upload(cookie, VALID_JPEG)).status).toBe(204);
+    const details = (await (await request('/v1/account-details', { cookie })).json()) as {
+      image: string;
+    };
+    const privatePhotoId = details.image.split('/').at(-1);
+    if (privatePhotoId === undefined) throw new Error('Expected an opaque photo ID.');
+    await workerEnv.DB.prepare('UPDATE "user_photo" SET is_public = 0 WHERE photo_id = ?1')
+      .bind(privatePhotoId)
+      .run();
+
+    expect((await request(details.image)).status).toBe(404);
+    const stillPrivate = (await (await request('/v1/account-details', { cookie })).json()) as {
+      image: string | null;
+    };
+    expect(stillPrivate.image).toBeNull();
   });
 
   it('does not let an upload take over an expired photo fence', async () => {
@@ -486,6 +508,7 @@ describe('Account Photo HTTP boundary', () => {
     };
     expect(secondDetails.image).not.toBe(firstDetails.image);
     expect((await request(firstDetails.image, { cookie })).status).toBe(404);
+    expect((await request(firstDetails.image)).status).toBe(404);
     expect((await request(secondDetails.image, { cookie })).status).toBe(200);
 
     const webp = VALID_WEBP;
@@ -510,6 +533,7 @@ describe('Account Photo HTTP boundary', () => {
     expect(cleared.firstName).toBe('Photo owner');
     expect(cleared.phone).toBe('+1 202 555 0199');
     expect((await request(thirdDetails.image, { cookie })).status).toBe(404);
+    expect((await request(thirdDetails.image)).status).toBe(404);
     expect((await request('/v1/account-photo', { method: 'DELETE', cookie })).status).toBe(204);
   });
 
@@ -552,7 +576,12 @@ describe('Account Photo HTTP boundary', () => {
     const administratorCookie = await signedInAdmin();
 
     const privatePhoto = await request(account.image, { cookie: administratorCookie });
-    expect(privatePhoto.status).toBe(401);
+    expect(privatePhoto.status).toBe(200);
+    expect((await upload(administratorCookie, VALID_JPEG)).status).toBe(401);
+    expect(
+      (await request('/v1/account-photo', { method: 'DELETE', cookie: administratorCookie }))
+        .status,
+    ).toBe(401);
     const adminPatch = await request(
       `/v1/admin/users/${encodeURIComponent(owner.id)}/account-details`,
       {
@@ -693,7 +722,7 @@ describe('Account Photo HTTP boundary', () => {
     }
   });
 
-  it('returns success when Better Auth commits the reference but D1 finalization is temporarily unavailable', async () => {
+  it('does not serve a photo while its D1 publication finalization is incomplete', async () => {
     const cookie = await signedInUser();
     await workerEnv.DB.prepare(
       "CREATE TRIGGER fail_photo_activation BEFORE UPDATE OF state ON user_photo WHEN NEW.state = 'current' BEGIN SELECT RAISE(ABORT, 'injected D1 finalization failure'); END",
@@ -702,13 +731,25 @@ describe('Account Photo HTTP boundary', () => {
       const uploaded = await upload(cookie, jpegPayload());
       expect(uploaded.status).toBe(204);
       const details = (await (await request('/v1/account-details', { cookie })).json()) as {
-        image: string;
+        image: string | null;
       };
-      expect(details.image).toMatch(/^\/v1\/account-photo\//);
-      expect((await request(details.image, { cookie })).status).toBe(200);
+      expect(details.image).toBeNull();
     } finally {
       await workerEnv.DB.prepare('DROP TRIGGER fail_photo_activation').run();
     }
+    const { id: userId } = (await (await request('/v1/me', { cookie })).json()) as {
+      id: string;
+    };
+    const committedReference = (
+      await workerEnv.DB.prepare('SELECT image FROM "user" WHERE id = ?1')
+        .bind(userId)
+        .first<{ image: string | null }>()
+    )?.image;
+    expect(committedReference).toMatch(/^\/v1\/account-photo\//);
+    if (committedReference === null || committedReference === undefined) {
+      throw new Error('Expected a committed photo reference.');
+    }
+    expect((await request(committedReference)).status).toBe(404);
   });
 
   it('reconciles a remove whose Better Auth response fails after the user image update committed', async () => {
@@ -826,6 +867,9 @@ describe('Account Photo HTTP boundary', () => {
     const referencedKey = `account-photos/${crypto.randomUUID()}`;
     await putFixture(referencedKey);
     await insertPhotoIntent(referencedId, referencedKey);
+    await workerEnv.DB.prepare('UPDATE "user_photo" SET is_public = 1 WHERE photo_id = ?1')
+      .bind(referencedId)
+      .run();
     await workerEnv.DB.prepare('UPDATE "user" SET image = ?1 WHERE id = ?2')
       .bind(`/v1/account-photo/${referencedId}`, userId)
       .run();
