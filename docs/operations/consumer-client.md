@@ -23,9 +23,8 @@ require a session.
   is the supported entry point. Its returned `ConsumerClient` is the consumer
   interface; storage, JWKS-cache construction, signature verification and
   cross-tab adapters are implementation details.
-- `login()` authenticates by password or Google GIS, retains the short-lived
-  access JWT in memory and the rotating renewal credential in tab-scoped
-  `sessionStorage`, then obtains verified Reader State.
+- `login()` authenticates by password or Google GIS, establishes the Reader
+  session, then obtains verified Reader State.
 - `getSnapshot()` returns locally verified presentation state. It performs no
   request when state is absent or valid; expired state triggers one lazy,
   coalesced refresh.
@@ -57,9 +56,7 @@ Reader State and the public-key cache use versioned deployment-scoped
 `localStorage` keys namespaced by service URL, issuer and Reader State
 audience (`usp.reader-state.v1.*`). The client stores only the compact verified
 Reader State and verified expiry, never login identity fields, a session
-credential, an unverified payload or an API credential. The access JWT remains
-in memory; the opaque renewal credential uses a separate deployment-scoped
-`sessionStorage` key and is never persisted in `localStorage` or broadcast.
+credential, an unverified payload or an API credential.
 If a cross-tab logout cannot remove the state key, it records a durable
 invalidation marker so a reload or new controller fails closed instead of
 restoring the old snapshot.
@@ -94,8 +91,8 @@ server sign-out.
   available.
 - Expired state requested by UI: one coalesced Reader State refresh.
 - Manual benefit refresh: one explicit Reader State refresh.
-- `401`: renew once with the tab-scoped credential and retry Reader State; if
-  renewal fails, clear state and record authoritative session `anonymous`.
+- `401`: renew once and retry Reader State; if renewal fails, clear state and
+  record authoritative session `anonymous`.
 - Service/network/JWKS failure: report unavailable without extending validity,
   inventing anonymity or retaining unverified state.
 - No request includes Reader State in `Authorization` or any other header.

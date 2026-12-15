@@ -48,17 +48,13 @@ cryptographic digest in D1 and rotate atomically on use; a concurrent replay
 cannot produce two valid replacements. Renewal does not extend the underlying
 Reader session lifetime. Logout revokes the server-side Reader session and
 renewal credential so outstanding JWTs stop authorizing requests immediately.
-There is no Reader cookie fallback or legacy login/sign-out alias. Browser
-clients must keep access JWTs in memory and renewal credentials in
-tab-scoped `sessionStorage`, never `localStorage`; the renewal credential's
-JavaScript accessibility and resulting XSS exposure are accepted and must be
-documented.
+There is no Reader cookie fallback or legacy login/sign-out alias.
 
 Reader State is a short-lived, application-owned asymmetric JWT used only for
 editorial presentation. It is not an authentication or authorization
 credential and no User Service or receiving API endpoint accepts it as Bearer
-authority. Consumers persist only cryptographically verified Reader State in
-versioned deployment-scoped `localStorage` and may reuse it across page
+authority. Consumers persist only cryptographically verified Reader State in its
+own versioned deployment-scoped `localStorage` cache and may reuse it across page
 navigations and tabs. Restored Reader State says nothing about whether the
 authoritative session is still active.
 
@@ -109,7 +105,7 @@ origins. Both sets are exact-match mutation grants; neither silently changes
 the meaning of the other. The gateway does not make arbitrary forwarded
 headers trustworthy.
 
-A framework-independent client uses generated OpenAPI types, keeps verified
+The reusable client in this repository uses generated OpenAPI types, keeps verified
 Reader State and its public-key cache in versioned deployment-scoped
 `localStorage` namespaced by service/issuer/audience, and shares one controller
 among scripts/islands. It stores no login identity fields or authentication
