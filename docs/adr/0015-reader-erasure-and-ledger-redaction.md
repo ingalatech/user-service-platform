@@ -39,6 +39,14 @@ ledger edit capability.
   the Reader, a non-null photo reference, or an R2 `account-photos/` key with no
   corresponding D1 photo/cleanup row blocks the operation without deleting the
   Reader or any object.
+- Narrow exception (#411): in `sandbox` only, a missing R2 binding may proceed
+  when a successful inventory of _all_ D1 photo and cleanup rows is empty and
+  the Reader image reference is null. Revalidate the inventory predicates in
+  the guarded D1 commit. Missing binding is not evidence that the environment
+  has never used R2: operators must reconcile/drain any historical photo bucket
+  before removing its binding. `local` without R2 remains blocked. With R2
+  configured, retain complete R2/D1 reconciliation. Production remains
+  prohibited.
 - Before proceeding, enumerate all pages of the R2 `account-photos/` prefix and
   reconcile every returned key against `user_photo.object_key` and
   `user_photo_cleanup.object_key`. A complete inventory must show no mapped
@@ -144,7 +152,9 @@ interpret the internal redaction sentinel as a Request ID.
 ## Consequences
 
 - A Reader with any photo/cleanup activity cannot be erased by this first
-  implementation, even if a best-effort deletion might appear possible.
+  implementation, even if a best-effort deletion might appear possible. The
+  #411 no-storage exception applies only to sandbox with verified empty D1
+  inventory; operators must first reconcile/drain historical bucket contents.
 - A failed proof or mutation leaves the request/revision intact and is safely
   retryable with the same confirmation; it never produces a success response.
   Identity reuse is possible only after the successful D1 commit releases its

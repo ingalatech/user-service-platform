@@ -196,3 +196,15 @@ management commands. Cloudflare Version URLs use the uploaded version's
 existing configuration and resources; readiness therefore exercises the
 candidate's secret-backed runtime behavior without exposing or asserting any
 secret value. Do not use secret listing/get commands or print values.
+
+# Reader erasure without Account Photo storage
+
+In sandbox only, Reader erasure may proceed without a `FILES` binding when a
+complete successful D1 inventory shows zero `user_photo` and
+`user_photo_cleanup` rows and the target Reader image is null. These D1
+conditions are revalidated in the atomic erasure commit. A missing binding does
+not prove that the environment never used photos: do not remove `FILES` from an
+environment that used photo storage until the bucket has been reconciled and
+drained. With `FILES` present, normal full R2/D1 reconciliation applies. Local
+without `FILES` and production remain blocked. No bucket provisioning or real
+account cleanup is part of this procedure.

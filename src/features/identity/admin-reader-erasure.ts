@@ -297,12 +297,15 @@ export async function eraseReader(input: {
     ) {
       return { kind: 'reader-erasure-blocked' };
     }
-    if (input.files === undefined) return { kind: 'reader-erasure-blocked' };
-
-    const keys = await listAccountPhotoKeys(input.files);
-    if (keys === null) return { kind: 'reader-erasure-blocked' };
-    const mappedKeys = new Set([...photos, ...cleanups].map((row) => row.object_key));
-    if ([...keys].some((key) => !mappedKeys.has(key))) return { kind: 'reader-erasure-blocked' };
+    if (input.files === undefined) {
+      if (input.environment !== 'sandbox' || photos.length !== 0 || cleanups.length !== 0)
+        return { kind: 'reader-erasure-blocked' };
+    } else {
+      const keys = await listAccountPhotoKeys(input.files);
+      if (keys === null) return { kind: 'reader-erasure-blocked' };
+      const mappedKeys = new Set([...photos, ...cleanups].map((row) => row.object_key));
+      if ([...keys].some((key) => !mappedKeys.has(key))) return { kind: 'reader-erasure-blocked' };
+    }
     if (heartbeat.isLost()) return { kind: 'reader-erasure-blocked' };
 
     const operationId = opaqueId();
@@ -349,8 +352,9 @@ export async function eraseReader(input: {
                    AND access.revision = ?10 AND u.email = ?11
                    AND (SELECT account.account_id FROM account
                         WHERE account.user_id = u.id AND account.provider_id = 'google' LIMIT 1) IS ?12
-                 AND NOT EXISTS (SELECT 1 FROM user_photo WHERE user_id = u.id)
-                 AND NOT EXISTS (SELECT 1 FROM user_photo_cleanup WHERE user_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM user_photo WHERE user_id = u.id)
+                  AND NOT EXISTS (SELECT 1 FROM user_photo_cleanup WHERE user_id = u.id)
+                  AND (?13 = 0 OR (NOT EXISTS (SELECT 1 FROM user_photo) AND NOT EXISTS (SELECT 1 FROM user_photo_cleanup)))
              ) THEN 'completed' ELSE NULL END`,
         )
         .bind(
@@ -366,6 +370,7 @@ export async function eraseReader(input: {
           accessState.revision,
           reader.email,
           reader.google_subject,
+          input.files === undefined && input.environment === 'sandbox' ? 1 : 0,
         ),
     ];
 
