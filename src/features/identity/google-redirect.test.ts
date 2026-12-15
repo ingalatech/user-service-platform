@@ -4,7 +4,6 @@ import { generateKeyPair, SignJWT } from 'jose';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../app.js';
 import type { Env } from '../../env.js';
-import { GOOGLE_LOGIN_BROWSER_COOKIE } from './google-login.js';
 
 const db = env.DB;
 const migrations = env.TEST_MIGRATIONS as D1Migration[];
@@ -44,14 +43,6 @@ function cookieValue(response: Response): string {
     .getSetCookie()
     .find((value) => /(?:__Secure-)?rch-reader\.oauth_state=/.test(value));
   if (cookie === undefined) throw new Error('Missing Better Auth OAuth state cookie.');
-  return cookie.split(';', 1)[0] ?? '';
-}
-
-function gisCookieValue(response: Response): string {
-  const cookie = response.headers
-    .getSetCookie()
-    .find((value) => value.startsWith(`${GOOGLE_LOGIN_BROWSER_COOKIE}=`));
-  if (cookie === undefined) throw new Error('Missing GIS browser-binding cookie.');
   return cookie.split(';', 1)[0] ?? '';
 }
 
@@ -151,19 +142,17 @@ async function startRedirect(overrides: Partial<Env> = {}): Promise<{
 }> {
   const verifier = 'a'.repeat(64);
   const response = await app.request(
-    'https://identity.fixture.test/v1/auth/google/redirect',
+    'https://identity.fixture.test/v1/auth/google/redirect/navigation',
     {
       method: 'POST',
-      headers: { origin: consumerOrigin, 'content-type': 'application/json' },
-      body: JSON.stringify({ verifier }),
+      headers: { origin: consumerOrigin, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ verifier }).toString(),
     },
     testEnv(overrides),
   );
-  if (!response.ok)
+  if (response.status !== 303)
     throw new Error(`Google redirect start failed with ${String(response.status)}.`);
-  const authorization = new URL(
-    ((await response.json()) as { authorizationUrl: string }).authorizationUrl,
-  );
+  const authorization = new URL(response.headers.get('location') ?? '');
   const state = authorization.searchParams.get('state');
   activeNonce = authorization.searchParams.get('nonce') ?? '';
   if (state === null) throw new Error('Google redirect start omitted state.');
@@ -199,20 +188,22 @@ async function currentReaderId(cookie: string): Promise<string | null> {
 describe('Google web redirect login', () => {
   // This Worker-boundary test explicitly copies the service cookie into /v1/me;
   // only the separate real-browser acceptance can prove browser transport.
-  it('returns an opaque code and exchanges it for the same Reader JWT used by GIS', async () => {
+  it('returns an opaque code and exchanges it for Reader JWT credentials', async () => {
     const verifier = 'b'.repeat(64);
     const start = await app.request(
-      'https://identity.fixture.test/v1/auth/google/redirect',
+      'https://identity.fixture.test/v1/auth/google/redirect/navigation',
       {
         method: 'POST',
-        headers: { origin: consumerOrigin, 'content-type': 'application/json' },
-        body: JSON.stringify({ verifier }),
+        headers: {
+          origin: consumerOrigin,
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({ verifier }).toString(),
       },
       testEnv(),
     );
-    expect(start.status).toBe(200);
-    const startPayload = (await start.json()) as { authorizationUrl: string };
-    const authorization = new URL(startPayload.authorizationUrl);
+    expect(start.status).toBe(303);
+    const authorization = new URL(start.headers.get('location') ?? '');
     expect(authorization.origin).toBe('https://accounts.google.com');
     expect(authorization.searchParams.get('code_challenge_method')).toBe('S256');
     expect(authorization.searchParams.has('returnTo')).toBe(false);
@@ -356,16 +347,19 @@ describe('Google web redirect login', () => {
       },
       testEnv(),
     );
-    expect(legacyJson.status).toBe(200);
+    expect(legacyJson.status).toBe(404);
   });
 
   it('stores the verifier digest with OAuth state, never the verifier itself', async () => {
     const start = await app.request(
-      'https://identity.fixture.test/v1/auth/google/redirect',
+      'https://identity.fixture.test/v1/auth/google/redirect/navigation',
       {
         method: 'POST',
-        headers: { origin: consumerOrigin, 'content-type': 'application/json' },
-        body: JSON.stringify({ verifier: 'c'.repeat(64) }),
+        headers: {
+          origin: consumerOrigin,
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({ verifier: 'c'.repeat(64) }).toString(),
       },
       testEnv(),
     );
@@ -425,19 +419,20 @@ describe('Google web redirect login', () => {
       AUTH_CONSUMER_ORIGINS: localConsumerOrigin,
     };
     const start = await app.request(
-      `${localServiceOrigin}/v1/auth/google/redirect`,
+      `${localServiceOrigin}/v1/auth/google/redirect/navigation`,
       {
         method: 'POST',
-        headers: { origin: localConsumerOrigin, 'content-type': 'application/json' },
-        body: JSON.stringify({ verifier }),
+        headers: {
+          origin: localConsumerOrigin,
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({ verifier }).toString(),
       },
       testEnv(overrides),
     );
-    expect(start.status).toBe(200);
+    expect(start.status).toBe(303);
     expect(start.headers.get('access-control-allow-origin')).toBe(localConsumerOrigin);
-    const authorizationUrl = new URL(
-      ((await start.json()) as { readonly authorizationUrl: string }).authorizationUrl,
-    );
+    const authorizationUrl = new URL(start.headers.get('location') ?? '');
     expect(authorizationUrl.searchParams.get('redirect_uri')).toBe(
       `${localServiceOrigin}/v1/auth/google/callback`,
     );
@@ -491,18 +486,16 @@ describe('Google web redirect login', () => {
       }),
     };
     const start = await app.request(
-      'https://identity.fixture.test/v1/auth/google/redirect',
+      'https://identity.fixture.test/v1/auth/google/redirect/navigation',
       {
         method: 'POST',
-        headers: { origin: localOrigin, 'content-type': 'application/json' },
-        body: JSON.stringify({ verifier }),
+        headers: { origin: localOrigin, 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ verifier }).toString(),
       },
       testEnv(overrides),
     );
-    expect(start.status).toBe(200);
-    const authorizationUrl = new URL(
-      ((await start.json()) as { readonly authorizationUrl: string }).authorizationUrl,
-    );
+    expect(start.status).toBe(303);
+    const authorizationUrl = new URL(start.headers.get('location') ?? '');
     const state = authorizationUrl.searchParams.get('state');
     activeNonce = authorizationUrl.searchParams.get('nonce') ?? '';
     expect(state).not.toBeNull();
@@ -593,17 +586,18 @@ describe('Google web redirect login', () => {
 
   it('returns a bounded cancellation outcome and binds the attempt to the initiating browser', async () => {
     const start = await app.request(
-      'https://identity.fixture.test/v1/auth/google/redirect',
+      'https://identity.fixture.test/v1/auth/google/redirect/navigation',
       {
         method: 'POST',
-        headers: { origin: consumerOrigin, 'content-type': 'application/json' },
-        body: JSON.stringify({ verifier: 'd'.repeat(64) }),
+        headers: {
+          origin: consumerOrigin,
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({ verifier: 'd'.repeat(64) }).toString(),
       },
       testEnv(),
     );
-    const authorization = new URL(
-      ((await start.json()) as { authorizationUrl: string }).authorizationUrl,
-    );
+    const authorization = new URL(start.headers.get('location') ?? '');
     const state = authorization.searchParams.get('state') ?? '';
     const callback = `https://identity.fixture.test/v1/auth/google/callback?state=${state}&error=access_denied`;
     const otherBrowser = await app.request(
@@ -674,7 +668,7 @@ describe('Google web redirect login', () => {
   it('uses the GIS-created Reader for redirect login even when public registration is closed', async () => {
     await db.batch([db.prepare('DELETE FROM account'), db.prepare('DELETE FROM "user"')]);
     const gisNonceResponse = await app.request(
-      'https://identity.fixture.test/v1/auth/google/nonce',
+      'https://identity.fixture.test/v1/auth/google/session/nonce',
       {
         method: 'POST',
         headers: { origin: consumerOrigin, 'content-type': 'application/json' },
@@ -683,30 +677,31 @@ describe('Google web redirect login', () => {
       testEnv({ AUTH_GOOGLE_ENABLED: 'true' }),
     );
     expect(gisNonceResponse.status).toBe(200);
-    const gisNonce = ((await gisNonceResponse.json()) as { nonce: string }).nonce;
-    const gisCookie = gisCookieValue(gisNonceResponse);
+    const { nonce: gisNonce, loginVerifier: gisLoginVerifier } =
+      (await gisNonceResponse.json()) as { nonce: string; loginVerifier: string };
     const gisToken = await signedGoogleIdToken({
       nonce: gisNonce,
       subject: 'shared-gis-google-subject',
       email: 'shared.gis.reader@gmail.com',
     });
     const gisLogin = await app.request(
-      'https://identity.fixture.test/v1/auth/google/login',
+      'https://identity.fixture.test/v1/auth/google/session',
       {
         method: 'POST',
-        headers: { origin: consumerOrigin, 'content-type': 'application/json', cookie: gisCookie },
-        body: JSON.stringify({ credential: gisToken }),
+        headers: { origin: consumerOrigin, 'content-type': 'application/json' },
+        body: JSON.stringify({ credential: gisToken, loginVerifier: gisLoginVerifier }),
       },
       testEnv({ AUTH_GOOGLE_ENABLED: 'true' }),
     );
     expect(gisLogin.status).toBe(200);
-    expect(await gisLogin.clone().json()).toEqual({ kind: 'authenticated' });
-    const gisSessionCookie = gisLogin.headers
-      .getSetCookie()
-      .find((value) => /(?:__Secure-)?rch-reader\.session_token=/.test(value));
-    expect(gisSessionCookie).toBeDefined();
-    const gisReaderId = await currentReaderId(gisSessionCookie?.split(';', 1)[0] ?? '');
-    expect(gisReaderId).not.toBeNull();
+    const { accessToken: gisAccessToken } = (await gisLogin.json()) as { accessToken: string };
+    const gisMe = await app.request(
+      'https://identity.fixture.test/v1/me',
+      { headers: { authorization: `Bearer ${gisAccessToken}` } },
+      testEnv({ AUTH_GOOGLE_ENABLED: 'true' }),
+    );
+    expect(gisMe.status).toBe(200);
+    const gisReaderId = ((await gisMe.json()) as { id: string }).id;
 
     const attempt = await startRedirect({ AUTH_REGISTRATION_ENABLED: 'false' });
     const callback = await completeRedirect({
@@ -828,11 +823,14 @@ describe('Google web redirect login', () => {
 
   it('rejects a start from an unregistered origin and never redirects an invalid callback', async () => {
     const start = await app.request(
-      'https://identity.fixture.test/v1/auth/google/redirect',
+      'https://identity.fixture.test/v1/auth/google/redirect/navigation',
       {
         method: 'POST',
-        headers: { origin: 'https://attacker.fixture.test', 'content-type': 'application/json' },
-        body: JSON.stringify({ verifier: 'f'.repeat(64) }),
+        headers: {
+          origin: 'https://attacker.fixture.test',
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({ verifier: 'f'.repeat(64) }).toString(),
       },
       testEnv(),
     );
@@ -848,21 +846,27 @@ describe('Google web redirect login', () => {
 
   it('rejects request-selected return destinations and stays disabled by default', async () => {
     const injectedDestination = await app.request(
-      'https://identity.fixture.test/v1/auth/google/redirect',
+      'https://identity.fixture.test/v1/auth/google/redirect/navigation',
       {
         method: 'POST',
-        headers: { origin: consumerOrigin, 'content-type': 'application/json' },
-        body: JSON.stringify({ returnTo: 'https://attacker.example/' }),
+        headers: {
+          origin: consumerOrigin,
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({ returnTo: 'https://attacker.example/' }).toString(),
       },
       testEnv(),
     );
     expect(injectedDestination.status).toBe(400);
     const disabled = await app.request(
-      'https://identity.fixture.test/v1/auth/google/redirect',
+      'https://identity.fixture.test/v1/auth/google/redirect/navigation',
       {
         method: 'POST',
-        headers: { origin: consumerOrigin, 'content-type': 'application/json' },
-        body: JSON.stringify({ verifier: '0'.repeat(64) }),
+        headers: {
+          origin: consumerOrigin,
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({ verifier: '0'.repeat(64) }).toString(),
       },
       testEnv({ AUTH_GOOGLE_REDIRECT_ENABLED: 'false' }),
     );

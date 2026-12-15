@@ -41,18 +41,17 @@ describe('Google redirect with the compiled deployment profile', () => {
     await applyD1Migrations(db, migrations);
 
     const start = await app.request(
-      'https://compiled-identity.fixture.test/v1/auth/google/redirect',
+      'https://compiled-identity.fixture.test/v1/auth/google/redirect/navigation',
       {
         method: 'POST',
-        headers: { origin: consumerOrigin, 'content-type': 'application/json' },
-        body: JSON.stringify({ verifier: 'a'.repeat(64) }),
+        headers: { origin: consumerOrigin, 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ verifier: 'a'.repeat(64) }),
       },
       runtimeEnv(),
     );
 
-    expect(start.status).toBe(200);
-    const { authorizationUrl } = (await start.json()) as { authorizationUrl: string };
-    const authorization = new URL(authorizationUrl);
+    expect(start.status).toBe(303);
+    const authorization = new URL(start.headers.get('location') ?? '');
     const state = authorization.searchParams.get('state');
     expect(authorization.searchParams.get('client_id')).toBe(
       '1234567890-compiled.apps.googleusercontent.com',
@@ -82,18 +81,17 @@ describe('Google redirect with the compiled deployment profile', () => {
     };
 
     const start = await app.request(
-      'https://compiled-identity.fixture.test/v1/auth/google/redirect',
+      'https://compiled-identity.fixture.test/v1/auth/google/redirect/navigation',
       {
         method: 'POST',
-        headers: { origin: consumerOrigin, 'content-type': 'application/json' },
-        body: JSON.stringify({ verifier: 'b'.repeat(64) }),
+        headers: { origin: consumerOrigin, 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ verifier: 'b'.repeat(64) }),
       },
       runtimeEnv(conflictingRawProfile),
     );
 
-    expect(start.status).toBe(200);
-    const { authorizationUrl } = (await start.json()) as { authorizationUrl: string };
-    const authorization = new URL(authorizationUrl);
+    expect(start.status).toBe(303);
+    const authorization = new URL(start.headers.get('location') ?? '');
     const state = authorization.searchParams.get('state');
     expect(authorization.searchParams.get('client_id')).toBe(
       '1234567890-compiled.apps.googleusercontent.com',

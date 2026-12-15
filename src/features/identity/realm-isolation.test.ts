@@ -13,6 +13,7 @@ const readerPassword = 'Reader-horse-41';
 const adminPassword = 'Admin-horse-421';
 const mailer = new InMemoryAuthMailer();
 const app = createApp({ authMailer: mailer });
+const refreshTokens = new Map<string, string>();
 
 function testEnv(overrides: Partial<Env> = {}): Env {
   return {
@@ -34,7 +35,7 @@ async function post(path: string, body: unknown, cookie?: string): Promise<Respo
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        ...(cookie === undefined ? {} : { cookie }),
+        ...(cookie === undefined ? {} : credentialHeaders(cookie)),
       },
       body: JSON.stringify(body),
     },
@@ -43,11 +44,8 @@ async function post(path: string, body: unknown, cookie?: string): Promise<Respo
 }
 
 async function get(path: string, cookie?: string): Promise<Response> {
-  return app.request(
-    path,
-    { method: 'GET', headers: cookie === undefined ? {} : { cookie } },
-    testEnv(),
-  );
+  const headers = cookie === undefined ? {} : credentialHeaders(cookie);
+  return app.request(path, { method: 'GET', headers }, testEnv());
 }
 
 function sessionCookie(response: Response): { readonly pair: string; readonly header: string } {
@@ -56,6 +54,12 @@ function sessionCookie(response: Response): { readonly pair: string; readonly he
   const pair = header.split(';')[0]?.trim();
   if (pair === undefined || pair.length === 0) throw new Error('Expected a session cookie pair.');
   return { pair, header };
+}
+
+function credentialHeaders(credential: string): Record<string, string> {
+  return /^[\w-]+\.[\w-]+\.[\w-]+$/.test(credential)
+    ? { authorization: `Bearer ${credential}` }
+    : { cookie: credential };
 }
 
 async function latestToken(afterCount = 0): Promise<string> {
@@ -96,14 +100,24 @@ async function createReader(
   expect((await post('/v1/admin/auth/verify-email', { token })).status).toBe(400);
   const verify = await post('/v1/auth/verify-email', { token });
   expect(verify.status).toBe(200);
-  const login = await post('/v1/auth/login', { email: identityEmail, password: readerPassword });
+  const login = await post('/v1/auth/reader-session/login', {
+    email: identityEmail,
+    password: readerPassword,
+  });
   expect(login.status).toBe(200);
-  const cookie = sessionCookie(login);
-  expect(cookie.header).toContain('Path=/v1');
-  expect(cookie.pair).toMatch(/^rch-reader\.session_token=/);
   const body: unknown = await login.json();
-  if (!isRecord(body) || typeof body.id !== 'string') throw new Error('Expected Reader login ID.');
-  return { id: body.id, cookie: cookie.pair };
+  if (
+    !isRecord(body) ||
+    typeof body.accessToken !== 'string' ||
+    typeof body.refreshToken !== 'string'
+  )
+    throw new Error('Expected Reader JWT credentials.');
+  refreshTokens.set(body.accessToken, body.refreshToken);
+  const me = await get('/v1/me', body.accessToken);
+  const meBody: unknown = await me.json();
+  if (!isRecord(meBody) || typeof meBody.id !== 'string')
+    throw new Error('Expected Reader identity.');
+  return { id: meBody.id, cookie: body.accessToken };
 }
 
 async function createAdministrator(): Promise<{ readonly id: string; readonly cookie: string }> {
@@ -164,12 +178,19 @@ describe('Administrator and Reader identity realms', () => {
     const readerMe = await get('/v1/me', reader.cookie);
     expect(readerMe.status).toBe(200);
     expect(await readerMe.json()).toMatchObject({ id: reader.id, email, realm: 'reader' });
-    const bothRealmCookies = `${reader.cookie}; ${administrator.cookie}`;
-    expect(await (await get('/v1/me', bothRealmCookies)).json()).toMatchObject({
+    const bothRealmHeaders = {
+      authorization: `Bearer ${reader.cookie}`,
+      cookie: administrator.cookie,
+    };
+    expect(
+      await (await app.request('/v1/me', { headers: bothRealmHeaders }, testEnv())).json(),
+    ).toMatchObject({
       id: reader.id,
       realm: 'reader',
     });
-    expect(await (await get('/v1/admin/me', bothRealmCookies)).json()).toMatchObject({
+    expect(
+      await (await app.request('/v1/admin/me', { headers: bothRealmHeaders }, testEnv())).json(),
+    ).toMatchObject({
       id: administrator.id,
       realm: 'administrator',
     });
@@ -193,7 +214,11 @@ describe('Administrator and Reader identity realms', () => {
     const newAdminLogin = await post('/v1/admin/auth/login', { email, password: adminPassword });
     expect(newAdminLogin.status).toBe(200);
     const freshAdministrator = sessionCookie(newAdminLogin).pair;
-    expect((await post('/v1/auth/sign-out', {}, reader.cookie)).status).toBe(200);
+    const readerRefreshToken = refreshTokens.get(reader.cookie);
+    expect(readerRefreshToken).toBeDefined();
+    expect(
+      (await post('/v1/auth/reader-session/logout', { refreshToken: readerRefreshToken })).status,
+    ).toBe(200);
     expect((await get('/v1/admin/me', freshAdministrator)).status).toBe(200);
     expect((await get('/v1/me', reader.cookie)).status).toBe(401);
   });
@@ -206,7 +231,7 @@ describe('Administrator and Reader identity realms', () => {
       `/v1/admin/users/${reader.id}/account-details`,
       {
         method: 'PATCH',
-        headers: { 'content-type': 'application/json', cookie: administrator.cookie },
+        headers: { 'content-type': 'application/json', ...credentialHeaders(administrator.cookie) },
         body: JSON.stringify({ firstName: 'Reader', lastName: 'Edited', phone: '+1 555 0100' }),
       },
       testEnv(),
@@ -287,12 +312,17 @@ describe('Administrator and Reader identity realms', () => {
     ).toBe(200);
     expect((await get('/v1/admin/me', replacementCookie)).status).toBe(200);
     expect((await get('/v1/me', reader.cookie)).status).toBe(401);
-    const replacementReader = await post('/v1/auth/login', {
+    const replacementReader = await post('/v1/auth/reader-session/login', {
       email,
       password: 'Reader-new-horse-44',
     });
     expect(replacementReader.status).toBe(200);
-    const replacementReaderCookie = sessionCookie(replacementReader).pair;
+    const replacementReaderCredentials = (await replacementReader.json()) as {
+      readonly accessToken: string;
+      readonly refreshToken: string;
+    };
+    const replacementReaderCookie = replacementReaderCredentials.accessToken;
+    refreshTokens.set(replacementReaderCookie, replacementReaderCredentials.refreshToken);
 
     await workerEnv.DB.prepare('UPDATE "admin_user" SET banned = 1 WHERE id = ?')
       .bind(administrator.id)

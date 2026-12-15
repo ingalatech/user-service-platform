@@ -48,16 +48,17 @@ function requestHeaders(cookie?: string): Headers {
     origin: consumerOrigin,
     'content-type': 'application/json',
   });
-  if (cookie !== undefined) headers.set('cookie', cookie);
+  if (cookie !== undefined) {
+    if (/^[\w-]+\.[\w-]+\.[\w-]+$/.test(cookie)) headers.set('authorization', `Bearer ${cookie}`);
+    else headers.set('cookie', cookie);
+  }
   return headers;
 }
 
-function cookiePair(setCookie: string): string {
-  return setCookie.split(';', 1)[0] ?? '';
-}
-
-function cookiePairs(response: Response): string[] {
-  return response.headers.getSetCookie().map(cookiePair).filter(Boolean);
+async function accessTokenFrom(response: Response): Promise<string> {
+  const body = (await response.clone().json()) as { readonly accessToken?: string };
+  if (body.accessToken === undefined) throw new Error('Expected a Reader access token.');
+  return body.accessToken;
 }
 
 async function signedGoogleCredential(input: {
@@ -87,33 +88,28 @@ async function signedGoogleCredential(input: {
     .sign(privateKey);
 }
 
-async function issueNonce(
-  cookie?: string,
-): Promise<{ nonce: string; cookie: string; response: Response }> {
+async function issueNonce(): Promise<{ nonce: string; loginVerifier: string; response: Response }> {
   const response = await app.request(
-    '/v1/auth/google/nonce',
-    { method: 'POST', headers: requestHeaders(cookie), body: JSON.stringify({}) },
+    '/v1/auth/google/session/nonce',
+    { method: 'POST', headers: requestHeaders(), body: JSON.stringify({}) },
     testEnv(),
   );
-  const nonce = (await response.clone().json()) as { nonce: string };
-  const cookieFromResponse = cookiePairs(response).find((value) =>
-    value.startsWith('reader_google_login_browser='),
-  );
-  if (cookieFromResponse === undefined) throw new Error('Expected browser binding cookie.');
-  return { nonce: nonce.nonce, cookie: cookieFromResponse, response };
+  const nonce = (await response.clone().json()) as { nonce: string; loginVerifier?: string };
+  if (nonce.loginVerifier === undefined) throw new Error('Expected a client-held login verifier.');
+  return { nonce: nonce.nonce, loginVerifier: nonce.loginVerifier, response };
 }
 
 async function submitGoogleCredential(
-  attempt: { readonly nonce: string; readonly cookie: string },
+  attempt: { readonly nonce: string; readonly loginVerifier: string },
   credential: string,
   environment: Env = testEnv(),
 ): Promise<Response> {
   return app.request(
-    '/v1/auth/google/login',
+    '/v1/auth/google/session',
     {
       method: 'POST',
-      headers: requestHeaders(attempt.cookie),
-      body: JSON.stringify({ credential }),
+      headers: requestHeaders(),
+      body: JSON.stringify({ credential, loginVerifier: attempt.loginVerifier }),
     },
     environment,
   );
@@ -229,18 +225,10 @@ describe('Google Reader login HTTP contract', () => {
     });
     const initialLogin = await submitGoogleCredential(initialAttempt, initialCredential);
     expect(initialLogin.status).toBe(200);
-    const initialSessionCookie = cookiePairs(initialLogin).find((cookie) =>
-      cookie.startsWith('rch-reader.'),
-    );
-    expect(
-      initialSessionCookie,
-      `Expected Reader session cookie; received ${cookiePairs(initialLogin)
-        .map((cookie) => cookie.split('=', 1)[0])
-        .join(', ')}`,
-    ).toBeDefined();
+    const initialAccessToken = await accessTokenFrom(initialLogin);
     const initialMeResponse = await app.request(
       '/v1/me',
-      { method: 'GET', headers: requestHeaders(initialSessionCookie) },
+      { method: 'GET', headers: requestHeaders(initialAccessToken) },
       testEnv(),
     );
     expect(initialMeResponse.status).toBe(200);
@@ -291,7 +279,7 @@ describe('Google Reader login HTTP contract', () => {
     expect(eraseResponse.status).toBe(200);
     const oldSessionAfterErasure = await app.request(
       '/v1/me',
-      { method: 'GET', headers: requestHeaders(initialSessionCookie) },
+      { method: 'GET', headers: requestHeaders(initialAccessToken) },
       testEnv(),
     );
     expect(oldSessionAfterErasure.status).toBe(401);
@@ -308,13 +296,10 @@ describe('Google Reader login HTTP contract', () => {
       replacementCredential,
     );
     expect(replacementLogin.status).toBe(200);
-    const replacementSessionCookie = cookiePairs(replacementLogin).find((cookie) =>
-      cookie.startsWith('rch-reader.'),
-    );
-    expect(replacementSessionCookie).toBeDefined();
+    const replacementAccessToken = await accessTokenFrom(replacementLogin);
     const replacementMeResponse = await app.request(
       '/v1/me',
-      { method: 'GET', headers: requestHeaders(replacementSessionCookie) },
+      { method: 'GET', headers: requestHeaders(replacementAccessToken) },
       testEnv(),
     );
     expect(replacementMeResponse.status).toBe(200);
@@ -356,11 +341,11 @@ describe('Google Reader login HTTP contract', () => {
     });
 
     const signup = await app.request(
-      '/v1/auth/google/login',
+      '/v1/auth/google/session',
       {
         method: 'POST',
-        headers: requestHeaders(started.cookie),
-        body: JSON.stringify({ credential }),
+        headers: requestHeaders(),
+        body: JSON.stringify({ credential, loginVerifier: started.loginVerifier }),
       },
       testEnv(),
     );
@@ -370,13 +355,17 @@ describe('Google Reader login HTTP contract', () => {
         .first(),
     ).not.toBeNull();
     expect(signup.status).toBe(200);
-    expect(await signup.json()).toEqual({ kind: 'authenticated' });
-    const sessionCookie = cookiePairs(signup).find((cookie) => cookie.startsWith('rch-reader.'));
-    expect(sessionCookie).toBeDefined();
+    const accessToken = await accessTokenFrom(signup);
+    const signupPayload = (await signup.clone().json()) as {
+      readonly accessToken?: unknown;
+      readonly refreshToken?: unknown;
+    };
+    expect(typeof signupPayload.accessToken).toBe('string');
+    expect(typeof signupPayload.refreshToken).toBe('string');
 
     const me = await app.request(
       '/v1/me',
-      { method: 'GET', headers: { cookie: sessionCookie ?? '' } },
+      { method: 'GET', headers: requestHeaders(accessToken) },
       testEnv(),
     );
     expect(me.status).toBe(200);
@@ -505,11 +494,17 @@ describe('Google Reader login HTTP contract', () => {
     const response = await submitGoogleCredential(attempt, credential);
 
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ kind: 'authenticated' });
-    const sessionCookie = cookiePairs(response).find((cookie) => cookie.startsWith('rch-reader.'));
+    const responsePayload = (await response.json()) as {
+      readonly kind?: unknown;
+      readonly accessToken?: string;
+      readonly refreshToken?: unknown;
+    };
+    expect(responsePayload.kind).toBe('authenticated');
+    expect(typeof responsePayload.accessToken).toBe('string');
+    expect(typeof responsePayload.refreshToken).toBe('string');
     const me = await app.request(
       '/v1/me',
-      { method: 'GET', headers: { cookie: sessionCookie ?? '' } },
+      { method: 'GET', headers: requestHeaders(responsePayload.accessToken) },
       testEnv(),
     );
     expect(me.status).toBe(200);
@@ -583,7 +578,12 @@ describe('Google Reader login HTTP contract', () => {
     const response = await submitGoogleCredential(attempt, credential);
 
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ kind: 'authenticated' });
+    const responseBody = (await response.clone().json()) as {
+      readonly accessToken?: unknown;
+      readonly refreshToken?: unknown;
+    };
+    expect(typeof responseBody.accessToken).toBe('string');
+    expect(typeof responseBody.refreshToken).toBe('string');
     expect(
       await workerEnv.DB.prepare(
         "SELECT user_id FROM account WHERE provider_id = 'google' AND account_id = ?",
@@ -883,7 +883,7 @@ describe('Google Reader login HTTP contract', () => {
     expect(await config.json()).toMatchObject({ googleLogin: { enabled: false } });
 
     const nonce = await app.request(
-      '/v1/auth/google/nonce',
+      '/v1/auth/google/session/nonce',
       { method: 'POST', headers: requestHeaders(), body: JSON.stringify({}) },
       disabledEnv,
     );
@@ -894,32 +894,28 @@ describe('Google Reader login HTTP contract', () => {
   it('uses one browser-bound nonce flow to establish the normal Reader session through /v1/me', async () => {
     const started = await issueNonce();
     expect(started.response.status).toBe(200);
-    expect(started.response.headers.get('set-cookie')).toContain('HttpOnly');
-    expect(started.response.headers.get('set-cookie')).toContain('Path=/v1/auth/google');
+    expect(started.response.headers.getSetCookie()).toEqual([]);
+    expect(started.loginVerifier).toMatch(/^[a-f0-9]{64}$/);
 
     const credential = await signedGoogleCredential({ nonce: started.nonce });
     const login = await app.request(
-      '/v1/auth/google/login',
+      '/v1/auth/google/session',
       {
         method: 'POST',
-        headers: requestHeaders(started.cookie),
-        body: JSON.stringify({ credential }),
+        headers: requestHeaders(),
+        body: JSON.stringify({ credential, loginVerifier: started.loginVerifier }),
       },
       testEnv(),
     );
     expect(login.status).toBe(200);
-    const sessionCookies = cookiePairs(login).filter((cookie) => cookie.startsWith('rch-reader.'));
-    expect(sessionCookies.length).toBeGreaterThan(0);
-    const sessionSetCookies = login.headers
-      .getSetCookie()
-      .filter((cookie) => cookie.startsWith('rch-reader.'));
-    expect(sessionSetCookies.join(';')).toContain('HttpOnly');
-    expect(sessionSetCookies.join(';')).toContain('Path=/v1');
-    expect(sessionSetCookies.join(';')).not.toContain('Domain=');
+    const accessToken = await accessTokenFrom(login);
+    const loginBody = (await login.clone().json()) as { readonly refreshToken?: unknown };
+    expect(loginBody.refreshToken).toMatch(/^[a-f0-9]{64}$/);
+    expect(login.headers.getSetCookie()).toEqual([]);
 
     const me = await app.request(
       '/v1/me',
-      { method: 'GET', headers: { cookie: sessionCookies.join('; ') } },
+      { method: 'GET', headers: requestHeaders(accessToken) },
       testEnv(),
     );
     expect(me.status).toBe(200);
@@ -935,17 +931,17 @@ describe('Google Reader login HTTP contract', () => {
       emailVerified: false,
     });
     const login = await app.request(
-      '/v1/auth/google/login',
+      '/v1/auth/google/session',
       {
         method: 'POST',
-        headers: requestHeaders(started.cookie),
-        body: JSON.stringify({ credential }),
+        headers: requestHeaders(),
+        body: JSON.stringify({ credential, loginVerifier: started.loginVerifier }),
       },
       testEnv(),
     );
 
     expect(login.status).toBe(200);
-    expect(cookiePairs(login).some((cookie) => cookie.startsWith('rch-reader.'))).toBe(true);
+    expect(await accessTokenFrom(login)).toMatch(/^eyJ/);
   });
 
   it('keeps an existing sub association on its original Reader instead of matching by email', async () => {
@@ -976,10 +972,9 @@ describe('Google Reader login HTTP contract', () => {
     const response = await submitGoogleCredential(attempt, credential);
 
     expect(response.status).toBe(200);
-    const sessionCookie = cookiePairs(response).find((cookie) => cookie.startsWith('rch-reader.'));
     const me = await app.request(
       '/v1/me',
-      { method: 'GET', headers: { cookie: sessionCookie ?? '' } },
+      { method: 'GET', headers: requestHeaders(await accessTokenFrom(response)) },
       testEnv(),
     );
     expect(await me.json()).toMatchObject({ id: existingOwnerId, email: existingOwnerEmail });
@@ -999,22 +994,22 @@ describe('Google Reader login HTTP contract', () => {
     const started = await issueNonce();
     const credential = await signedGoogleCredential({ nonce: started.nonce });
     const first = await app.request(
-      '/v1/auth/google/login',
+      '/v1/auth/google/session',
       {
         method: 'POST',
-        headers: requestHeaders(started.cookie),
-        body: JSON.stringify({ credential }),
+        headers: requestHeaders(),
+        body: JSON.stringify({ credential, loginVerifier: started.loginVerifier }),
       },
       testEnv(),
     );
     expect(first.status).toBe(200);
 
     const replay = await app.request(
-      '/v1/auth/google/login',
+      '/v1/auth/google/session',
       {
         method: 'POST',
-        headers: requestHeaders(started.cookie),
-        body: JSON.stringify({ credential }),
+        headers: requestHeaders(),
+        body: JSON.stringify({ credential, loginVerifier: started.loginVerifier }),
       },
       testEnv(),
     );
@@ -1027,11 +1022,14 @@ describe('Google Reader login HTTP contract', () => {
       email: 'external-reader@fixture.test',
     });
     const unlinked = await app.request(
-      '/v1/auth/google/login',
+      '/v1/auth/google/session',
       {
         method: 'POST',
-        headers: requestHeaders(second.cookie),
-        body: JSON.stringify({ credential: unlinkedCredential }),
+        headers: requestHeaders(),
+        body: JSON.stringify({
+          credential: unlinkedCredential,
+          loginVerifier: second.loginVerifier,
+        }),
       },
       testEnv(),
     );
@@ -1075,10 +1073,12 @@ describe('Google Reader login HTTP contract', () => {
       verifiedLoginCredential,
     );
     expect(verifiedLogin.status).toBe(200);
-    expect(await verifiedLogin.json()).toEqual({ kind: 'authenticated' });
-    expect(cookiePairs(verifiedLogin).some((cookie) => cookie.startsWith('rch-reader.'))).toBe(
-      true,
-    );
+    const verifiedLoginBody = (await verifiedLogin.json()) as {
+      readonly accessToken?: unknown;
+      readonly refreshToken?: unknown;
+    };
+    expect(typeof verifiedLoginBody.accessToken).toBe('string');
+    expect(typeof verifiedLoginBody.refreshToken).toBe('string');
   });
 
   it('rejects Administrator identities and ambiguous duplicate Google associations', async () => {
@@ -1090,11 +1090,14 @@ describe('Google Reader login HTTP contract', () => {
       nonce: administratorAttempt.nonce,
     });
     const administratorLogin = await app.request(
-      '/v1/auth/google/login',
+      '/v1/auth/google/session',
       {
         method: 'POST',
-        headers: requestHeaders(administratorAttempt.cookie),
-        body: JSON.stringify({ credential: administratorCredential }),
+        headers: requestHeaders(),
+        body: JSON.stringify({
+          credential: administratorCredential,
+          loginVerifier: administratorAttempt.loginVerifier,
+        }),
       },
       testEnv(),
     );
@@ -1115,11 +1118,14 @@ describe('Google Reader login HTTP contract', () => {
     const ambiguousAttempt = await issueNonce();
     const ambiguousCredential = await signedGoogleCredential({ nonce: ambiguousAttempt.nonce });
     const ambiguousLogin = await app.request(
-      '/v1/auth/google/login',
+      '/v1/auth/google/session',
       {
         method: 'POST',
-        headers: requestHeaders(ambiguousAttempt.cookie),
-        body: JSON.stringify({ credential: ambiguousCredential }),
+        headers: requestHeaders(),
+        body: JSON.stringify({
+          credential: ambiguousCredential,
+          loginVerifier: ambiguousAttempt.loginVerifier,
+        }),
       },
       testEnv(),
     );
@@ -1141,11 +1147,11 @@ describe('Google Reader login HTTP contract', () => {
     ];
     for (const credential of variants) {
       const response = await app.request(
-        '/v1/auth/google/login',
+        '/v1/auth/google/session',
         {
           method: 'POST',
-          headers: requestHeaders(started.cookie),
-          body: JSON.stringify({ credential }),
+          headers: requestHeaders(),
+          body: JSON.stringify({ credential, loginVerifier: started.loginVerifier }),
         },
         testEnv(),
       );
@@ -1157,11 +1163,11 @@ describe('Google Reader login HTTP contract', () => {
     });
     const badSignature = await signedGoogleCredential({ nonce: started.nonce });
     const response = await wrongKeyApp.request(
-      '/v1/auth/google/login',
+      '/v1/auth/google/session',
       {
         method: 'POST',
-        headers: requestHeaders(started.cookie),
-        body: JSON.stringify({ credential: badSignature }),
+        headers: requestHeaders(),
+        body: JSON.stringify({ credential: badSignature, loginVerifier: started.loginVerifier }),
       },
       testEnv(),
     );
@@ -1170,11 +1176,11 @@ describe('Google Reader login HTTP contract', () => {
     const otherBrowser = await issueNonce();
     const validCredential = await signedGoogleCredential({ nonce: otherBrowser.nonce });
     const mismatchedBrowser = await app.request(
-      '/v1/auth/google/login',
+      '/v1/auth/google/session',
       {
         method: 'POST',
-        headers: requestHeaders(started.cookie),
-        body: JSON.stringify({ credential: validCredential }),
+        headers: requestHeaders(),
+        body: JSON.stringify({ credential: validCredential, loginVerifier: started.loginVerifier }),
       },
       testEnv(),
     );
@@ -1184,11 +1190,14 @@ describe('Google Reader login HTTP contract', () => {
     await workerEnv.DB.prepare('UPDATE reader_google_login_attempt SET expires_at = 0').run();
     const expiredNonceCredential = await signedGoogleCredential({ nonce: expiredAttempt.nonce });
     const expiredNonce = await app.request(
-      '/v1/auth/google/login',
+      '/v1/auth/google/session',
       {
         method: 'POST',
-        headers: requestHeaders(expiredAttempt.cookie),
-        body: JSON.stringify({ credential: expiredNonceCredential }),
+        headers: requestHeaders(),
+        body: JSON.stringify({
+          credential: expiredNonceCredential,
+          loginVerifier: expiredAttempt.loginVerifier,
+        }),
       },
       testEnv(),
     );
@@ -1197,7 +1206,7 @@ describe('Google Reader login HTTP contract', () => {
 
   it('rejects an unapproved request origin before issuing a browser nonce', async () => {
     const response = await app.request(
-      '/v1/auth/google/nonce',
+      '/v1/auth/google/session/nonce',
       {
         method: 'POST',
         headers: { origin: 'https://unapproved.fixture.test', 'content-type': 'application/json' },
@@ -1209,7 +1218,7 @@ describe('Google Reader login HTTP contract', () => {
     expect(response.headers.get('set-cookie')).toBeNull();
   });
 
-  it('does not expose the server-only session operation through HTTP or OpenAPI', async () => {
+  it('publishes the Reader JWT Google flow without exposing the server-only session operation', async () => {
     const directEnginePath = await app.request(
       '/api/auth/issueGoogleReaderSession',
       {
@@ -1241,7 +1250,8 @@ describe('Google Reader login HTTP contract', () => {
 
     const openApi = await app.request('/v1/openapi.json', { method: 'GET' }, testEnv());
     const document = (await openApi.json()) as { paths: Record<string, unknown> };
-    expect(Object.keys(document.paths)).toContain('/v1/auth/google/login');
+    expect(Object.keys(document.paths)).toContain('/v1/auth/google/session');
+    expect(Object.keys(document.paths)).toContain('/v1/auth/google/session/nonce');
     expect(JSON.stringify(document.paths)).not.toContain('issueGoogleReaderSession');
   });
 });

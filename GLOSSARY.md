@@ -160,9 +160,8 @@ Administrator authentication.
 ### Reader Session
 
 The authoritative Better Auth session for a Reader, stored only in the Reader
-`session` table and independent from Administrator sessions. During migration
-it may be presented by the legacy host-only HttpOnly cookie or by the separate
-short-lived Reader JWT and rotating renewal credential; the JWT is accepted
+`session` table and independent from Administrator sessions. Reader browser
+requests present the separate short-lived Reader JWT; the service accepts it
 only while its linked Reader Session and current Reader access state remain
 active. Reader State is not a Reader Session credential. Administrative
 session management exposes only an abbreviated opaque selector and registered

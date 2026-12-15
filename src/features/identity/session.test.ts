@@ -33,17 +33,21 @@ function sandboxLikeEnv(overrides: Partial<Env> = {}): Env {
     AUTH_MAIL_FROM: 'User Service <noreply@example.com>',
     AUTH_MAIL_ALLOWLIST: 'ops@example.com',
     BETTER_AUTH_SECRET: SANDBOX_SECRET,
+    AUTH_JWT_ISSUER: 'https://identity.example.com',
+    AUTH_READER_STATE_AUDIENCE: 'identity-reader-state',
+    AUTH_READER_STATE_TTL_SECONDS: '900',
     ...overrides,
   };
 }
 
-function sessionCookieFrom(res: Response): string | null {
-  const setCookie = res.headers.get('set-cookie');
-  if (setCookie === null) {
-    return null;
-  }
-  const pair = setCookie.split(';')[0];
-  return pair === undefined || pair.length === 0 ? null : pair.trim();
+async function readerAccessTokenFrom(res: Response): Promise<string | null> {
+  const payload = (await res
+    .clone()
+    .json()
+    .catch(() => null)) as {
+    readonly accessToken?: string;
+  } | null;
+  return payload?.accessToken ?? null;
 }
 
 function failureRecords(seen: string[]): Record<string, unknown>[] {
@@ -156,7 +160,7 @@ describe('sandbox-like anonymous session reads (ticket #93)', () => {
     expect(verifyRes.status).toBe(200);
 
     const loginRes = await setupApp.request(
-      '/v1/auth/login',
+      '/v1/auth/reader-session/login',
       {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -165,14 +169,14 @@ describe('sandbox-like anonymous session reads (ticket #93)', () => {
       environment,
     );
     expect(loginRes.status).toBe(200);
-    const cookie = sessionCookieFrom(loginRes);
+    const accessToken = await readerAccessTokenFrom(loginRes);
 
     // The session read runs on an app without an injected mailer and without
     // SMTP provider credentials: it must still resolve the same
     // application-owned user contract through Better Auth + D1.
     const meRes = await sessionApp.request(
       '/v1/me',
-      { method: 'GET', headers: { cookie: cookie ?? '' } },
+      { method: 'GET', headers: { authorization: `Bearer ${accessToken ?? ''}` } },
       sandboxLikeEnv(),
     );
     expect(meRes.status).toBe(200);
@@ -283,7 +287,11 @@ describe('sandbox-like anonymous session reads (ticket #93)', () => {
     try {
       const app = createApp();
       const withoutSecret: Env = { ...sandboxLikeEnv(), BETTER_AUTH_SECRET: undefined };
-      const res = await app.request('/v1/me', { method: 'GET' }, withoutSecret);
+      const res = await app.request(
+        '/v1/me',
+        { method: 'GET', headers: { authorization: 'Bearer malformed.token.value' } },
+        withoutSecret,
+      );
 
       // Unexpected defects must not masquerade as "unauthenticated".
       expect(res.status).toBe(500);
@@ -310,25 +318,69 @@ describe('sandbox-like anonymous session reads (ticket #93)', () => {
     }
   });
 
-  it('keeps lazy Better Auth initialization failures in the session phase', async () => {
+  it('resolves a valid Reader bearer without initializing cookie-based Better Auth', async () => {
     const seen: string[] = [];
     const spy = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
       seen.push(args.map((arg) => String(arg)).join(' '));
     });
 
     try {
-      await expect(
-        createIdentityRuntime({
-          env: sandboxLikeEnv(),
-          requestUrl: 'not-an-absolute-url',
-          authMailer: new InMemoryAuthMailer(),
-        }).resolveSessionContext(new Headers()),
-      ).rejects.toThrow();
+      const mailer = new InMemoryAuthMailer();
+      const setupApp = createApp({ authMailer: mailer });
+      const environment = sandboxLikeEnv();
+      const register = await setupApp.request(
+        '/v1/auth/register',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            name: 'Lazy Session Probe',
+            email: 'lazy-session-probe@example.com',
+            password: 'Correct-horse-41',
+          }),
+        },
+        environment,
+      );
+      expect(register.status).toBe(201);
+      await waitForVerificationMessage(mailer);
+      const verificationToken = new URL(mailer.sent[0]?.url ?? '').searchParams.get('token');
+      expect(verificationToken).not.toBeNull();
+      const verify = await setupApp.request(
+        '/v1/auth/verify-email',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ token: verificationToken }),
+        },
+        environment,
+      );
+      expect(verify.status).toBe(200);
+      const login = await setupApp.request(
+        '/v1/auth/reader-session/login',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            email: 'lazy-session-probe@example.com',
+            password: 'Correct-horse-41',
+          }),
+        },
+        environment,
+      );
+      expect(login.status).toBe(200);
+      const accessToken = await readerAccessTokenFrom(login);
+      expect(accessToken).not.toBeNull();
 
-      const failures = failureRecords(seen);
-      expect(failures).toHaveLength(1);
-      expect(failures[0]?.phase).toBe('session');
-      expect(seen.join('\n')).not.toContain('not-an-absolute-url');
+      const session = await createIdentityRuntime({
+        env: environment,
+        requestUrl: 'not-an-absolute-url',
+        authMailer: mailer,
+      }).resolveSessionContext(new Headers({ authorization: `Bearer ${accessToken ?? ''}` }));
+
+      expect(session).toMatchObject({
+        user: { email: 'lazy-session-probe@example.com', realm: 'reader' },
+      });
+      expect(failureRecords(seen)).toHaveLength(0);
     } finally {
       spy.mockRestore();
     }
@@ -369,7 +421,7 @@ describe('sandbox-like anonymous session reads (ticket #93)', () => {
     );
     expect(verify.status).toBe(200);
     const login = await setupApp.request(
-      '/v1/auth/login',
+      '/v1/auth/reader-session/login',
       {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -378,8 +430,8 @@ describe('sandbox-like anonymous session reads (ticket #93)', () => {
       sandboxLikeEnv(),
     );
     expect(login.status).toBe(200);
-    const cookie = sessionCookieFrom(login);
-    expect(cookie).not.toBeNull();
+    const accessToken = await readerAccessTokenFrom(login);
+    expect(accessToken).not.toBeNull();
 
     const prepareSpy = vi.spyOn(workerEnv.DB, 'prepare').mockImplementation(() => {
       throw new Error('session-store-probe-secret');
@@ -390,7 +442,7 @@ describe('sandbox-like anonymous session reads (ticket #93)', () => {
           env: sandboxLikeEnv(),
           requestUrl: 'http://localhost',
           authMailer: mailer,
-        }).resolveSessionContext(new Headers({ cookie: cookie ?? '' })),
+        }).resolveSessionContext(new Headers({ authorization: `Bearer ${accessToken ?? ''}` })),
       ).rejects.toThrow();
 
       const failures = failureRecords(seen);

@@ -21,13 +21,27 @@ export interface CompatFinding {
 
 const HTTP_METHODS = ['get', 'post', 'put', 'delete', 'patch', 'head', 'options', 'trace'];
 
-// Ticket #365 intentionally retires the anonymous first-Administrator
-// bootstrap contract as a security fix. Keep this narrowly scoped retirement
-// allowlist explicit; all other V1 removals remain breaking.
+// Tickets #365 and #405 intentionally retire security-sensitive and
+// cookie-era contracts. Keep these removals explicit; all other V1 removals
+// remain breaking.
 const APPROVED_RETIREMENTS = new Set([
   'POST /v1/auth/admin/bootstrap',
   'AdminBootstrapResult',
   'AdminBootstrapRequest',
+  'POST /v1/auth/login',
+  'POST /v1/auth/sign-out',
+  'POST /v1/auth/google/nonce',
+  'POST /v1/auth/google/login',
+  'POST /v1/auth/google/redirect',
+  'LoginIdentityRequest',
+  'LoginIdentityResult',
+  'SignOutResult',
+  'GoogleLoginNonceRequest',
+  'GoogleLoginNonce',
+  'GoogleLoginRequest',
+  'GoogleLoginResult',
+  'GoogleRedirectStartRequest',
+  'GoogleRedirectStartResult',
 ]);
 
 function asRecord(value: unknown): Record<string, unknown> | null {

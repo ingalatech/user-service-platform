@@ -54,7 +54,11 @@ async function request(
       method,
       headers: {
         ...(options.body === undefined ? {} : { 'content-type': 'application/json' }),
-        ...(options.cookie === undefined ? {} : { cookie: options.cookie }),
+        ...(options.cookie === undefined
+          ? {}
+          : !options.cookie.includes('=') && options.cookie.split('.').length === 3
+            ? { authorization: `Bearer ${options.cookie}` }
+            : { cookie: options.cookie }),
         ...options.headers,
       },
       ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
@@ -72,10 +76,10 @@ function tokenFromLastMessage(): string {
   return token;
 }
 
-function cookieFrom(response: Response): string {
-  const cookie = response.headers.get('set-cookie')?.split(';')[0]?.trim();
-  if (cookie === undefined || cookie.length === 0) throw new Error('Expected an auth cookie.');
-  return cookie;
+async function cookieFrom(response: Response): Promise<string> {
+  const body = (await response.json()) as { readonly accessToken?: string };
+  if (body.accessToken === undefined) throw new Error('Expected a Reader access token.');
+  return body.accessToken;
 }
 
 async function bootstrapAdministrator(): Promise<string> {
@@ -110,11 +114,11 @@ async function registerReader(
     (await request('/v1/auth/verify-email', 'POST', { body: { token: tokenFromLastMessage() } }))
       .status,
   ).toBe(200);
-  const login = await request('/v1/auth/login', 'POST', {
+  const login = await request('/v1/auth/reader-session/login', 'POST', {
     body: { email, password: 'Correct-horse-42' },
   });
   expect(login.status).toBe(200);
-  return { id: reader.id, cookie: cookieFrom(login) };
+  return { id: reader.id, cookie: await cookieFrom(login) };
 }
 
 async function addSocialIdentity(input: {

@@ -35,7 +35,7 @@ async function post(path: string, body: unknown, cookie?: string): Promise<Respo
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        ...(cookie === undefined ? {} : { cookie }),
+        ...(cookie === undefined ? {} : credentialHeaders(cookie)),
       },
       body: JSON.stringify(body),
     },
@@ -47,7 +47,7 @@ async function post(path: string, body: unknown, cookie?: string): Promise<Respo
 async function get(path: string, cookie?: string): Promise<Response> {
   return app.request(
     path,
-    { method: 'GET', headers: cookie === undefined ? {} : { cookie } },
+    { method: 'GET', headers: cookie === undefined ? {} : credentialHeaders(cookie) },
     testEnv(),
     executionContext,
   );
@@ -63,7 +63,7 @@ async function put(
     path,
     {
       method: 'PUT',
-      headers: { 'content-type': 'application/json', cookie, ...headers },
+      headers: { 'content-type': 'application/json', ...credentialHeaders(cookie), ...headers },
       body: JSON.stringify(body),
     },
     testEnv(),
@@ -71,10 +71,16 @@ async function put(
   );
 }
 
-function sessionCookieFrom(response: Response): string {
-  const pair = response.headers.get('set-cookie')?.split(';')[0]?.trim();
-  if (pair === undefined || pair.length === 0) throw new Error('Expected an Administrator cookie.');
-  return pair;
+function credentialHeaders(credential: string): Record<string, string> {
+  return /^[\w-]+\.[\w-]+\.[\w-]+$/.test(credential)
+    ? { authorization: `Bearer ${credential}` }
+    : { cookie: credential };
+}
+
+async function readerAccessTokenFrom(response: Response): Promise<string> {
+  const payload = (await response.json()) as { readonly accessToken?: string };
+  if (payload.accessToken === undefined) throw new Error('Expected a Reader access token.');
+  return payload.accessToken;
 }
 
 function verificationToken(): string {
@@ -109,9 +115,12 @@ async function registerVerifiedReader(email: string): Promise<{ id: string; cook
   const reader = (await registration.json()) as { id: string };
   expect((await post('/v1/auth/request-verification', { email })).status).toBe(202);
   expect((await post('/v1/auth/verify-email', { token: verificationToken() })).status).toBe(200);
-  const login = await post('/v1/auth/login', { email, password: 'Correct-horse-42' });
+  const login = await post('/v1/auth/reader-session/login', {
+    email,
+    password: 'Correct-horse-42',
+  });
   expect(login.status).toBe(200);
-  return { id: reader.id, cookie: sessionCookieFrom(login) };
+  return { id: reader.id, cookie: await readerAccessTokenFrom(login) };
 }
 
 async function seedEvent(input: {

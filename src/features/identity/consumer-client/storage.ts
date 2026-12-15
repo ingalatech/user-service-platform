@@ -26,6 +26,10 @@ export function readerStateStorageKey(scope: ConsumerStorageScope): string {
   return `${STORAGE_VERSION}.state.${scopeSuffix(scope)}`;
 }
 
+export function readerRenewalStorageKey(scope: ConsumerStorageScope): string {
+  return `usp.reader-session.v1.renewal.${scopeSuffix(scope)}`;
+}
+
 export function readerStateInvalidationKey(scope: ConsumerStorageScope): string {
   return `${STORAGE_VERSION}.invalidated.${scopeSuffix(scope)}`;
 }

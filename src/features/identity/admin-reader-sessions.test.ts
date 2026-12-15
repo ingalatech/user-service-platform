@@ -43,7 +43,11 @@ async function request(
       method,
       headers: {
         ...(options.body === undefined ? {} : { 'content-type': 'application/json' }),
-        ...(options.cookie === undefined ? {} : { cookie: options.cookie }),
+        ...(options.cookie === undefined
+          ? {}
+          : !options.cookie.includes('=') && options.cookie.split('.').length === 3
+            ? { authorization: `Bearer ${options.cookie}` }
+            : { cookie: options.cookie }),
         ...options.headers,
       },
       ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
@@ -53,10 +57,10 @@ async function request(
   );
 }
 
-function cookieFrom(response: Response): string {
-  const pair = response.headers.get('set-cookie')?.split(';')[0]?.trim();
-  if (pair === undefined || pair.length === 0) throw new Error('Expected an auth cookie.');
-  return pair;
+async function readerAccessTokenFrom(response: Response): Promise<string> {
+  const body = (await response.json()) as { readonly accessToken?: string };
+  if (body.accessToken === undefined) throw new Error('Expected a Reader access token.');
+  return body.accessToken;
 }
 
 function lastVerificationToken(): string {
@@ -95,11 +99,11 @@ async function registerReader(email: string): Promise<{ id: string; cookie: stri
     (await request('/v1/auth/verify-email', 'POST', { body: { token: lastVerificationToken() } }))
       .status,
   ).toBe(200);
-  const login = await request('/v1/auth/login', 'POST', {
+  const login = await request('/v1/auth/reader-session/login', 'POST', {
     body: { email, password: 'Correct-horse-42' },
   });
   expect(login.status).toBe(200);
-  return { id: reader.id, cookie: cookieFrom(login) };
+  return { id: reader.id, cookie: await readerAccessTokenFrom(login) };
 }
 
 async function insertReaderSession(input: {
@@ -344,7 +348,7 @@ describe('Reader session administration HTTP boundary', () => {
     if (auditEvent === undefined) throw new Error('Expected manual revocation audit.');
     expectEventTimeNearNow(auditEvent.occurredAt);
 
-    const login = await request('/v1/auth/login', 'POST', {
+    const login = await request('/v1/auth/reader-session/login', 'POST', {
       body: { email: 'sessions-one@example.com', password: 'Correct-horse-42' },
     });
     expect(login.status).toBe(200);
@@ -482,7 +486,7 @@ describe('Reader session administration HTTP boundary', () => {
       secret: 'test-selector-secret-v2',
     });
     expect(rotatedAdminLogin.status).toBe(200);
-    const rotatedCookie = cookieFrom(rotatedAdminLogin);
+    const rotatedCookie = rotatedAdminLogin.headers.get('set-cookie')?.split(';')[0] ?? '';
     const rotatedResponse = await request(
       `/v1/admin/users/${reader.id}/sessions/${selector}`,
       'DELETE',

@@ -267,14 +267,14 @@ async function readJson(res: Response): Promise<unknown> {
   }
 }
 
-function cookieHeader(res: Response): string | undefined {
-  const getter = res.headers.getSetCookie;
-  if (typeof getter !== 'function') {
-    return undefined;
-  }
-  const cookies = getter.call(res.headers);
-  const pairs = cookies.map((cookie) => cookie.split(';')[0] ?? '').filter((part) => part !== '');
-  return pairs.length > 0 ? pairs.join('; ') : undefined;
+function readerCredentials(
+  payload: unknown,
+): { readonly accessToken: string; readonly refreshToken: string } | undefined {
+  const accessToken = stringField(payload, 'accessToken');
+  const refreshToken = stringField(payload, 'refreshToken');
+  return accessToken === undefined || refreshToken === undefined
+    ? undefined
+    : { accessToken, refreshToken };
 }
 
 function fail(label: string, status: number, detail: string): never {
@@ -299,11 +299,11 @@ export async function runSandboxSmokeWorkflow(
     label: string,
     path: string,
     init: RequestInit = {},
-    cookie?: string,
+    accessToken?: string,
   ): Promise<{ readonly res: Response; readonly payload: unknown }> => {
     const headers = new Headers(init.headers);
-    if (cookie !== undefined) {
-      headers.set('cookie', cookie);
+    if (accessToken !== undefined) {
+      headers.set('authorization', `Bearer ${accessToken}`);
     }
     const res = await fetchImpl(`${base}${path}`, { ...init, headers });
     const payload = await readJson(res);
@@ -341,9 +341,10 @@ export async function runSandboxSmokeWorkflow(
   // `401 invalid-credentials` means the configured stable credential does
   // not own the persisted identity and fails closed. Anything else fails
   // closed.
-  let authenticatedCookie: string | undefined;
+  let authenticatedCredentials:
+    { readonly accessToken: string; readonly refreshToken: string } | undefined;
   let alreadyVerified = false;
-  const gated = await request('login-unverified', '/v1/auth/login', {
+  const gated = await request('login-unverified', '/v1/auth/reader-session/login', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ email, password: config.password }),
@@ -357,15 +358,18 @@ export async function runSandboxSmokeWorkflow(
     if (state === 'already-verified') {
       // Stable-password repeat after prior verification: prove the session
       // and resend acceptance without claiming a fresh gate.
-      const session = cookieHeader(gated.res);
-      if (session === undefined) {
-        fail('login-unverified', gated.res.status, 'expected a session cookie when verified');
+      const credentials = readerCredentials(gated.payload);
+      if (credentials === undefined) {
+        fail('login-unverified', gated.res.status, 'expected Reader credentials when verified');
       }
-      authenticatedCookie = session;
+      authenticatedCredentials = credentials;
       alreadyVerified = true;
-      const me = await request('me-authenticated', '/v1/me', {}, session);
-      if (me.res.status !== 200) {
-        fail('me-authenticated', me.res.status, 'expected 200 for the verified session');
+      const me = await request('me-authenticated', '/v1/me', {}, credentials.accessToken);
+      if (
+        me.res.status !== 200 ||
+        stringField(me.payload, 'email')?.toLowerCase() !== email.toLowerCase()
+      ) {
+        fail('me-authenticated', me.res.status, 'expected /v1/me to confirm the verified identity');
       }
       console.log(
         JSON.stringify({
@@ -421,7 +425,7 @@ export async function runSandboxSmokeWorkflow(
     if (verify.res.status !== 200 || booleanField(verify.payload, 'emailVerified') !== true) {
       fail('verify-email', verify.res.status, 'expected 200 with emailVerified:true');
     }
-    const login = await request('login-verified', '/v1/auth/login', {
+    const login = await request('login-verified', '/v1/auth/reader-session/login', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ email, password: config.password }),
@@ -429,14 +433,17 @@ export async function runSandboxSmokeWorkflow(
     if (login.res.status !== 200) {
       fail('login-verified', login.res.status, 'expected 200 after verification');
     }
-    const cookie = cookieHeader(login.res);
-    if (cookie === undefined) {
-      fail('login-verified', login.res.status, 'expected a session cookie after verification');
+    const credentials = readerCredentials(login.payload);
+    if (credentials === undefined) {
+      fail('login-verified', login.res.status, 'expected Reader credentials after verification');
     }
-    authenticatedCookie = cookie;
-    const me = await request('me-authenticated', '/v1/me', {}, cookie);
-    if (me.res.status !== 200) {
-      fail('me-authenticated', me.res.status, 'expected 200 for the verified session');
+    authenticatedCredentials = credentials;
+    const me = await request('me-authenticated', '/v1/me', {}, credentials.accessToken);
+    if (
+      me.res.status !== 200 ||
+      stringField(me.payload, 'email')?.toLowerCase() !== email.toLowerCase()
+    ) {
+      fail('me-authenticated', me.res.status, 'expected /v1/me to confirm the verified identity');
     }
   } else {
     console.log(
@@ -449,12 +456,12 @@ export async function runSandboxSmokeWorkflow(
     );
   }
 
-  if (authenticatedCookie !== undefined) {
+  if (authenticatedCredentials !== undefined) {
     const readerState = await request(
       'reader-state-authenticated',
       '/v1/auth/reader-state',
       { method: 'POST', headers: { 'content-type': 'application/json' } },
-      authenticatedCookie,
+      authenticatedCredentials.accessToken,
     );
     const compactToken = stringField(readerState.payload, 'readerState');
     const expiresAt = integerField(readerState.payload, 'expiresAt');
@@ -474,22 +481,31 @@ export async function runSandboxSmokeWorkflow(
       );
     }
 
-    const me = await request('me-after-reader-state', '/v1/me', {}, authenticatedCookie);
+    const me = await request(
+      'me-after-reader-state',
+      '/v1/me',
+      {},
+      authenticatedCredentials.accessToken,
+    );
     if (me.res.status !== 200) {
       fail('me-after-reader-state', me.res.status, 'expected 200 for the verified session');
     }
 
-    const signOut = await request(
-      'sign-out',
-      '/v1/auth/sign-out',
-      { method: 'POST', headers: { 'content-type': 'application/json' } },
-      authenticatedCookie,
-    );
-    if (signOut.res.status !== 200 || stringField(signOut.payload, 'status') !== 'ok') {
-      fail('sign-out', signOut.res.status, 'expected 200 {status:"ok"}');
+    const signOut = await request('sign-out', '/v1/auth/reader-session/logout', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ refreshToken: authenticatedCredentials.refreshToken }),
+    });
+    if (signOut.res.status !== 200) {
+      fail('sign-out', signOut.res.status, 'expected 200 after Reader session revocation');
     }
 
-    const anonymousMe = await request('me-after-sign-out', '/v1/me', {}, authenticatedCookie);
+    const anonymousMe = await request(
+      'me-after-sign-out',
+      '/v1/me',
+      {},
+      authenticatedCredentials.accessToken,
+    );
     if (anonymousMe.res.status !== 401 || problemCode(anonymousMe.payload) !== 'unauthenticated') {
       fail('me-after-sign-out', anonymousMe.res.status, 'expected 401 unauthenticated');
     }
@@ -498,7 +514,7 @@ export async function runSandboxSmokeWorkflow(
       'reader-state-after-sign-out',
       '/v1/auth/reader-state',
       { method: 'POST', headers: { 'content-type': 'application/json' } },
-      authenticatedCookie,
+      authenticatedCredentials.accessToken,
     );
     if (
       anonymousReaderState.res.status !== 401 ||

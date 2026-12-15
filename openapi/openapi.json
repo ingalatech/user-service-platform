@@ -654,51 +654,6 @@
           "password"
         ]
       },
-      "LoginResult": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "example": "abc123"
-          },
-          "email": {
-            "type": "string",
-            "maxLength": 254,
-            "format": "email",
-            "example": "ada@example.com"
-          },
-          "emailVerified": {
-            "type": "boolean",
-            "example": true
-          }
-        },
-        "required": [
-          "id",
-          "email",
-          "emailVerified"
-        ]
-      },
-      "LoginRequest": {
-        "type": "object",
-        "properties": {
-          "email": {
-            "type": "string",
-            "maxLength": 254,
-            "format": "email",
-            "example": "ada@example.com"
-          },
-          "password": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 128,
-            "example": "Correct-horse-41"
-          }
-        },
-        "required": [
-          "email",
-          "password"
-        ]
-      },
       "ReaderJwtCredentials": {
         "type": "object",
         "properties": {
@@ -730,6 +685,27 @@
           "refreshTokenExpiresAt"
         ],
         "additionalProperties": false
+      },
+      "LoginRequest": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 254,
+            "format": "email",
+            "example": "ada@example.com"
+          },
+          "password": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "example": "Correct-horse-41"
+          }
+        },
+        "required": [
+          "email",
+          "password"
+        ]
       },
       "VerifyEmailResult": {
         "type": "object",
@@ -910,21 +886,6 @@
           "email",
           "emailVerified",
           "realm"
-        ]
-      },
-      "SignOutResult": {
-        "type": "object",
-        "properties": {
-          "status": {
-            "type": "string",
-            "enum": [
-              "ok"
-            ],
-            "example": "ok"
-          }
-        },
-        "required": [
-          "status"
         ]
       },
       "ReaderState": {
@@ -1108,109 +1069,6 @@
           "passwordReset"
         ]
       },
-      "GoogleLoginNonce": {
-        "type": "object",
-        "properties": {
-          "nonce": {
-            "type": "string",
-            "minLength": 32,
-            "maxLength": 128
-          },
-          "expiresInSeconds": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 300
-          }
-        },
-        "required": [
-          "nonce",
-          "expiresInSeconds"
-        ],
-        "additionalProperties": false
-      },
-      "GoogleLoginNonceRequest": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
-      },
-      "GoogleLoginResult": {
-        "oneOf": [
-          {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "authenticated"
-                ]
-              }
-            },
-            "required": [
-              "kind"
-            ],
-            "additionalProperties": false
-          },
-          {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "verification-required"
-                ]
-              }
-            },
-            "required": [
-              "kind"
-            ],
-            "additionalProperties": false
-          },
-          {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "account-exists"
-                ]
-              }
-            },
-            "required": [
-              "kind"
-            ],
-            "additionalProperties": false
-          },
-          {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "registration-disabled"
-                ]
-              }
-            },
-            "required": [
-              "kind"
-            ],
-            "additionalProperties": false
-          }
-        ]
-      },
-      "GoogleLoginRequest": {
-        "type": "object",
-        "properties": {
-          "credential": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 8192
-          }
-        },
-        "required": [
-          "credential"
-        ],
-        "additionalProperties": false
-      },
       "GoogleReaderJwtNonce": {
         "type": "object",
         "properties": {
@@ -1235,6 +1093,11 @@
           "loginVerifier",
           "expiresInSeconds"
         ],
+        "additionalProperties": false
+      },
+      "GoogleLoginNonceRequest": {
+        "type": "object",
+        "properties": {},
         "additionalProperties": false
       },
       "GoogleReaderJwtLoginResult": {
@@ -1420,19 +1283,6 @@
         ],
         "additionalProperties": false
       },
-      "GoogleRedirectStart": {
-        "type": "object",
-        "properties": {
-          "authorizationUrl": {
-            "type": "string",
-            "format": "uri"
-          }
-        },
-        "required": [
-          "authorizationUrl"
-        ],
-        "additionalProperties": false
-      },
       "GoogleRedirectStartRequest": {
         "type": "object",
         "properties": {
@@ -1473,6 +1323,10 @@
             "minLength": 32,
             "maxLength": 128
           },
+          "linkVerifier": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
           "expiresInSeconds": {
             "type": "integer",
             "minimum": 1,
@@ -1481,6 +1335,7 @@
         },
         "required": [
           "nonce",
+          "linkVerifier",
           "expiresInSeconds"
         ],
         "additionalProperties": false
@@ -1531,10 +1386,15 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 8192
+          },
+          "linkVerifier": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
           }
         },
         "required": [
-          "credential"
+          "credential",
+          "linkVerifier"
         ],
         "additionalProperties": false
       },
@@ -1761,6 +1621,45 @@
           "emailVerified",
           "realm",
           "role"
+        ]
+      },
+      "LoginResult": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "abc123"
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 254,
+            "format": "email",
+            "example": "ada@example.com"
+          },
+          "emailVerified": {
+            "type": "boolean",
+            "example": true
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "emailVerified"
+        ]
+      },
+      "SignOutResult": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok"
+            ],
+            "example": "ok"
+          }
+        },
+        "required": [
+          "status"
         ]
       },
       "AdminUserList": {
@@ -4716,47 +4615,6 @@
         }
       }
     },
-    "/v1/auth/login": {
-      "post": {
-        "operationId": "loginIdentity",
-        "summary": "Establish an email/password session",
-        "description": "Authenticates an email/password identity. While the deployment policy requires verified email, unverified accounts receive a machine-readable verification-required failure instead of a session.",
-        "tags": [
-          "identity"
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LoginRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Authenticated. The session travels in the Set-Cookie header.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LoginResult"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Authentication failure as RFC 9457 Problem Details.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IdentityProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/auth/reader-session/login": {
       "post": {
         "operationId": "loginReaderWithPasswordJwtSession",
@@ -5065,38 +4923,6 @@
         }
       }
     },
-    "/v1/auth/sign-out": {
-      "post": {
-        "operationId": "signOutIdentity",
-        "summary": "Invalidate the current session",
-        "description": "Invalidates the session carried by the request cookies. Subsequent authenticated-only requests with that session no longer resolve a User.",
-        "tags": [
-          "identity"
-        ],
-        "responses": {
-          "200": {
-            "description": "The session was invalidated.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SignOutResult"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Sign-out failure as RFC 9457 Problem Details.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IdentityProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/auth/reader-state": {
       "post": {
         "operationId": "issueReaderState",
@@ -5182,88 +5008,6 @@
           },
           "default": {
             "description": "Configuration failure as RFC 9457 Problem Details.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IdentityProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/auth/google/nonce": {
-      "post": {
-        "operationId": "createGoogleLoginNonce",
-        "summary": "Create a browser-bound one-time nonce for Google login",
-        "description": "Creates a short-lived nonce for a Google Identity Services callback and binds it to an HttpOnly browser cookie. The button and One Tap use this same operation.",
-        "tags": [
-          "identity"
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GoogleLoginNonceRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "The nonce to pass to Google Identity Services.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GoogleLoginNonce"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Google login is disabled or the request origin is not authorized.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IdentityProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/auth/google/login": {
-      "post": {
-        "operationId": "loginReaderWithGoogle",
-        "summary": "Sign in or register a Reader with a Google Identity Services credential",
-        "description": "Validates a Google ID token and its browser-bound one-use nonce. An eligible linked Reader signs in by Google sub. An eligible existing Reader may be auto-linked only when its local email is verified and Google verifies an authoritative Gmail or Workspace mailbox. Otherwise, a new Reader may be created only when public registration is enabled and Google verified the email. Non-authoritative mailboxes require local verification before access.",
-        "tags": [
-          "identity"
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GoogleLoginRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "The standard Reader session cookie was established.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GoogleLoginResult"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Credential, nonce, authorization or session failure.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5428,47 +5172,6 @@
           },
           "default": {
             "description": "Renewal credential or Reader session is invalid.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IdentityProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/auth/google/redirect": {
-      "post": {
-        "operationId": "startGoogleReaderRedirectLogin",
-        "summary": "Start Google Reader login by OAuth redirect",
-        "description": "Starts a browser-bound Authorization Code flow for the exact Consumer Origin; accepts no return destination.",
-        "tags": [
-          "identity"
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GoogleRedirectStartRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Google authorization URL.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GoogleRedirectStart"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Google redirect login is disabled or the Consumer Origin is not registered.",
             "content": {
               "application/problem+json": {
                 "schema": {

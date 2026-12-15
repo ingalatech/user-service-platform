@@ -11,8 +11,9 @@ or frontend repository change is part of this slice.
   is the supported entry point. Its returned `ConsumerClient` is the consumer
   interface; storage, JWKS-cache construction, signature verification and
   cross-tab adapters are implementation details.
-- `login()` authenticates through the service-only HttpOnly session and then
-  obtains verified Reader State.
+- `login()` authenticates by password or Google GIS, retains the short-lived
+  access JWT in memory and the rotating renewal credential in tab-scoped
+  `sessionStorage`, then obtains verified Reader State.
 - `getSnapshot()` returns locally verified presentation state. It performs no
   request when state is absent or valid; expired state triggers one lazy,
   coalesced refresh.
@@ -20,8 +21,8 @@ or frontend repository change is part of this slice.
 - `getSessionStatus()` distinguishes `unknown`, `authenticated` and
   `anonymous`. Restored Reader State always starts `unknown`.
 - `logout()` clears local state first and again after acquiring the deployment
-  mutation lock, then propagates credential-free logout and requests server
-  sign-out. Server failure remains visible as `logout-failed`.
+  mutation lock, then revokes the Reader session with its renewal credential.
+  Server failure remains visible as `logout-failed`.
 - `observeReaderState()` lets scripts/islands react to verified replacement or
   logout without polling.
 
@@ -44,7 +45,9 @@ Reader State and the public-key cache use versioned deployment-scoped
 `localStorage` keys namespaced by service URL, issuer and Reader State
 audience (`usp.reader-state.v1.*`). The client stores only the compact verified
 Reader State and verified expiry, never login identity fields, a session
-credential, an unverified payload or an API credential.
+credential, an unverified payload or an API credential. The access JWT remains
+in memory; the opaque renewal credential uses a separate deployment-scoped
+`sessionStorage` key and is never persisted in `localStorage` or broadcast.
 If a cross-tab logout cannot remove the state key, it records a durable
 invalidation marker so a reload or new controller fails closed instead of
 restoring the old snapshot.
@@ -79,7 +82,8 @@ server sign-out.
   available.
 - Expired state requested by UI: one coalesced Reader State refresh.
 - Manual benefit refresh: one explicit Reader State refresh.
-- `401`: clear state and record authoritative session `anonymous`.
+- `401`: renew once with the tab-scoped credential and retry Reader State; if
+  renewal fails, clear state and record authoritative session `anonymous`.
 - Service/network/JWKS failure: report unavailable without extending validity,
   inventing anonymity or retaining unverified state.
 - No request includes Reader State in `Authorization` or any other header.
@@ -91,7 +95,7 @@ server sign-out.
 | Shared editorial HTML        | Public consumer CDN                 | Identical for all readers.                 |
 | `GET /v1/auth/jwks`          | `public, max-age=300`               | Public keys only.                          |
 | `POST /v1/auth/reader-state` | `private, no-store`                 | Live-session issue/refresh.                |
-| `/v1/me`, account APIs       | `private, no-store`                 | Cookie-session reads.                      |
+| `/v1/me`, account APIs       | `private, no-store`                 | Reader Bearer session authority.           |
 | Verified Reader State/JWKS   | Versioned deployment `localStorage` | Presentation state/public keys only.       |
 | Cross-tab marker             | Versioned deployment `localStorage` | Credential-free replacement/logout signal. |
 
@@ -132,6 +136,8 @@ according to the consumer's credential policy, then remove the verifier and
 replace the completion URL to remove the one-use code from browser history.
 The exchange is CORS-enabled for exact registered origins and requires no
 cross-site cookie. Do not place the verifier in the form action, query string,
-or any other URL. The legacy JSON `POST /v1/auth/google/redirect` remains
-available for compatible callers; it returns the authorization URL rather
-than performing a browser navigation.
+or any other URL. The legacy JSON `POST /v1/auth/google/redirect` start endpoint
+is retired; use the top-level navigation contract above. Password login, GIS,
+Google Redirect completion, Account Details, Account Photo and Google linking
+all use the same Reader Bearer session contract. The OAuth Redirect browser-
+binding cookie remains temporary and is not a Reader API credential.

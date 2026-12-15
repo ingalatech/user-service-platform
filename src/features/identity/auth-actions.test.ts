@@ -221,7 +221,7 @@ describe('service-owned fallback browser pages', () => {
 
     const verifyRes = await post('/v1/auth/verify-email', { token });
     expect(verifyRes.status).toBe(200);
-    const loginRes = await post('/v1/auth/login', {
+    const loginRes = await post('/v1/auth/reader-session/login', {
       email: 'browser-verify@example.com',
       password: 'Correct-horse-41',
     });
@@ -253,7 +253,7 @@ describe('service-owned fallback browser pages', () => {
       newPassword: 'Brand-new-horse-42',
     });
     expect(resetRes.status).toBe(200);
-    const loginRes = await post('/v1/auth/login', {
+    const loginRes = await post('/v1/auth/reader-session/login', {
       email: 'browser-reset@example.com',
       password: 'Brand-new-horse-42',
     });
@@ -317,7 +317,9 @@ describe('service-owned fallback browser pages', () => {
     expect(
       (await post('/v1/admin/auth/login', { email, password: 'Admin-new-horse-42' })).status,
     ).toBe(200);
-    expect((await post('/v1/auth/login', { email, password: readerPassword })).status).toBe(200);
+    expect(
+      (await post('/v1/auth/reader-session/login', { email, password: readerPassword })).status,
+    ).toBe(200);
   });
 
   it('sends restrictive security headers and generic states without engine internals', async () => {

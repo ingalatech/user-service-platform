@@ -15,24 +15,22 @@ former consumer JWT must no longer combine editorial presentation state with
 API bearer authority. The authoritative session, Reader State and future
 Access Tokens are separate contracts with non-overlapping uses and storage.
 
-Amended on 2026-12-11 by decision #389, specification #391 and Reader JWT
-session slice #392: GIS may exchange a validated Google credential for a
-short-lived Reader Bearer JWT and a separate rotating renewal credential. The
-JWT is bound to the existing store-backed Reader session and is not Reader
-State or an Access Token for another resource. The existing GIS cookie contract
-remains available as a distinct migration contract; the new Bearer contract
-never falls back to that cookie. Administrator and Reader State authority are
-unchanged.
+Amended on 2026-12-14 by ticket #405: Reader authentication is Bearer-only.
+Cookie login/sign-out, GIS nonce/login, and JSON Google Redirect start contracts
+are retired without aliases. The remaining password, GIS and Redirect flows
+issue the same short-lived Reader Bearer JWT and rotating renewal credential.
+Reader State is signed internally only after Bearer and live-session validation,
+with explicit presentation claims and expiry capped by the persisted session.
+Account Details, Account Photo and Google linking use the same Bearer authority.
+Administrator sessions and the temporary OAuth Redirect browser-binding cookie
+are unchanged.
 
 ## Decision
 
-Keep the host-only HttpOnly Better Auth Reader session as the authoritative
-Reader account and Reader State issuance credential. It is never exposed to
-JavaScript. It also remains the server-side revocation anchor for Reader JWT
-sessions. The existing GIS cookie contract is preserved during consumer
-migration; it is separate from the new Reader JWT contract and continues to
-issue only the legacy cookie response. Administrator credentials and sessions
-are isolated as specified by ADR-0014 and are not Reader State authority.
+Keep the Better Auth Reader session as the server-side revocation anchor for
+Reader JWT sessions. Reader browsers do not receive or present its cookie as an
+authentication contract. Administrator credentials and sessions are isolated
+as specified by ADR-0014 and are not Reader State authority.
 
 The new GIS Reader JWT contract validates the Google credential under the
 existing Reader rules, then issues a private, noncacheable response containing
@@ -50,8 +48,7 @@ cryptographic digest in D1 and rotate atomically on use; a concurrent replay
 cannot produce two valid replacements. Renewal does not extend the underlying
 Reader session lifetime. Logout revokes the server-side Reader session and
 renewal credential so outstanding JWTs stop authorizing requests immediately.
-The legacy cookie login/sign-out contract remains separately available during
-migration and is not silently reinterpreted as this Bearer contract. Browser
+There is no Reader cookie fallback or legacy login/sign-out alias. Browser
 clients must keep access JWTs in memory and renewal credentials in
 tab-scoped `sessionStorage`, never `localStorage`; the renewal credential's
 JavaScript accessibility and resulting XSS exposure are accepted and must be
@@ -91,22 +88,15 @@ audiences or scopes remain outside this decision.
 ## Consumer contract
 
 The supported browser transport is a direct call from an exact
-deployment-configured consumer origin to the service Worker at a distinct
-same-site origin (decision #163, spec #164). The browser uses
-`credentials: include` for the existing Better Auth/D1 HttpOnly session; the
-service grants credentialed CORS only to named origins, with the exact
-`Access-Control-Allow-Origin`, `Access-Control-Allow-Credentials: true` and
-`Vary: Origin` on relevant success and error responses. Preflight needs no
-session, is restricted to the methods and headers the consumer operations use
-and uses a bounded cache. Wildcards, `null` and arbitrary reflection are never
-granted. CORS is a browser permission boundary, not authentication: the
-service still validates cookie-auth mutations explicitly against same-origin
-or exact deployment-approved origins and Fetch Metadata.
+deployment-configured consumer origin to the service Worker. Reader API
+operations use explicit `Authorization: Bearer` credentials; credentialed
+Reader cookies are not used. CORS allows only exact configured origins and
+required methods/headers. It is a browser permission boundary, not
+authentication; endpoints retain origin/fetch-metadata protections where
+required. The Google Redirect flow alone retains a short-lived HttpOnly
+browser-binding cookie for its top-level OAuth callback.
 
-The renewal session cookie is service-only: it is HttpOnly and host-only to
-the service hostname (no `Domain` attribute), so it is never shared with the
-parent editorial hostname and never depends on unrelated-site cookies. The
-editorial HTML stays identical for anonymous and logged-in readers and makes
+The editorial HTML stays identical for anonymous and logged-in readers and makes
 no Identity request while valid Reader State is retained. Reader State is
 verified locally against cached public JWKS solely before presentation.
 Receiving APIs reject it regardless of signature validity. SSO and cookies
@@ -131,7 +121,7 @@ The client verifies the fixed algorithm, signature, issuer, exact Reader State
 audience, integer times, expiration and exact claims contract before exposing
 presentation state. Replacement and logout synchronize across tabs without
 transmitting credentials. Deployment-scoped browser locking orders login and
-server logout cookie effects across tabs, while generation checks prevent stale
+server logout mutations across tabs, while generation checks prevent stale
 asynchronous Reader State results from restoring prior state. Manual refresh
 supports known benefit changes. Automatic refresh is lazy and single-flight
 only when expired state is requested; inactive and anonymous pages never poll
@@ -150,7 +140,7 @@ An already-issued Reader State may remain cryptographically valid until
 expiry, at most 15 minutes, but logout synchronization removes local
 presentation promptly in active tabs. This bounded presentation staleness is
 accepted instead of a database lookup on every content navigation. Reader
-account and cookie-session checks keep authoritative store-based semantics and
+account and live-session checks keep authoritative store-based semantics and
 never accept Reader State as authority.
 
 Entitlement validity and token expiry are separate. The consumer owns content
@@ -169,10 +159,9 @@ accepted administration behavior; retaining it for renewal keeps that contract.
 
 The real HTTP/D1 path proves issue, public-key verification, refresh and
 revocation of further issuance. A real browser at an approved consumer origin
-against a real Worker/D1 at a distinct same-site service origin proves the
-direct-browser lifecycle, credentialed CORS, host-only service-cookie scope
-and hostile-origin rejection; two ports on one hostname cannot prove host
-isolation. A shipped-client/real-Worker browser fixture proves verified
+against a real Worker/D1 at a distinct service origin proves the direct-browser
+lifecycle, exact-origin CORS and hostile-origin rejection. A shipped-client/
+real-Worker browser fixture proves verified
 Reader State restoration across navigation, reload and a second tab with zero
 Identity calls while state is valid, conservative invalid/expired/unavailable
 fallbacks, cross-tab replacement/logout and lazy single-flight refresh.

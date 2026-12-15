@@ -159,13 +159,17 @@ export const GoogleLinkNonceRequestSchema = z.object({}).strict().openapi('Googl
 export const GoogleLinkNonceSchema = z
   .object({
     nonce: z.string().min(32).max(128),
+    linkVerifier: z.string().regex(/^[a-f0-9]{64}$/),
     expiresInSeconds: z.number().int().min(1).max(300),
   })
   .strict()
   .openapi('GoogleLinkNonce');
 
 export const GoogleLinkRequestSchema = z
-  .object({ credential: z.string().min(1).max(8192) })
+  .object({
+    credential: z.string().min(1).max(8192),
+    linkVerifier: z.string().regex(/^[a-f0-9]{64}$/),
+  })
   .strict()
   .openapi('GoogleLinkRequest');
 

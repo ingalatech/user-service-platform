@@ -40,7 +40,7 @@ import type {
   SessionContext,
   SessionResolvePhase,
 } from './session.js';
-import { toAdministratorSessionContext, toSessionContext } from './session.js';
+import { toAdministratorSessionContext } from './session.js';
 import { base64url } from 'jose';
 import { z } from 'zod';
 import { digestVerificationToken } from './verification-token.js';
@@ -110,9 +110,20 @@ export interface IdentityRuntime {
     message: SocialIdentityUnlinkNoticeMessage,
   ): Promise<string | null>;
   readerState(): ReturnType<typeof createReaderStateAuth>;
+  readerStateOptions(): ReaderStateOptions;
   readerJwtConfig(): ReaderJwtConfig;
   cookieMutationAllowed(headers: Headers): boolean;
   resolveSessionContext(headers: Headers, requestId?: string): Promise<SessionContext | null>;
+  resolveReaderBearerSession(
+    headers: Headers,
+    requestId?: string,
+  ): Promise<
+    | (SessionContext & {
+        readonly sessionId: string;
+        readonly sessionExpiresAt: number;
+      })
+    | null
+  >;
   resolveAdministratorSessionContext(
     headers: Headers,
     requestId?: string,
@@ -414,16 +425,10 @@ export function createIdentityRuntime(input: IdentityRuntimeInput) {
     }
   }
 
-  function readerStateAuth(): ReturnType<typeof createReaderStateAuth> {
-    if (readerStateInstance !== undefined) return readerStateInstance;
-    // Reader State is presentation output from an authoritative session; it
-    // never sends transactional mail, so an unrelated transport defect cannot
-    // block issuance. Its own issuer/audience/TTL configuration still fails closed.
-    const authInput = resolveAuthInput('reader', 'deferred');
+  function readerStateOptions(): ReaderStateOptions {
     const { effective } = resolveSettings();
-    let readerState: ReaderStateOptions;
     try {
-      readerState = resolveReaderStateConfig({
+      return resolveReaderStateConfig({
         environment: effective.environment,
         issuer: effective.config.AUTH_JWT_ISSUER,
         audience: effective.config.AUTH_READER_STATE_AUDIENCE,
@@ -432,6 +437,16 @@ export function createIdentityRuntime(input: IdentityRuntimeInput) {
     } catch (error) {
       throw new RuntimeBuildFailure('config', error, effective.environment);
     }
+  }
+
+  function readerStateAuth(): ReturnType<typeof createReaderStateAuth> {
+    if (readerStateInstance !== undefined) return readerStateInstance;
+    // Reader State is presentation output from an authoritative session; it
+    // never sends transactional mail, so an unrelated transport defect cannot
+    // block issuance. Its own issuer/audience/TTL configuration still fails closed.
+    const authInput = resolveAuthInput('reader', 'deferred');
+    const { effective } = resolveSettings();
+    const readerState = readerStateOptions();
     try {
       readerStateInstance = createReaderStateAuth({
         ...authInput,
@@ -468,10 +483,16 @@ export function createIdentityRuntime(input: IdentityRuntimeInput) {
     };
   }
 
-  async function resolveSessionContext(
+  async function resolveReaderBearerSession(
     headers: Headers,
     requestId?: string,
-  ): Promise<SessionContext | null> {
+  ): Promise<
+    | (SessionContext & {
+        readonly sessionId: string;
+        readonly sessionExpiresAt: number;
+      })
+    | null
+  > {
     const authorization = headers.get('authorization');
     if (authorization !== null) {
       const match = /^Bearer[ \t]+([^\s]+)$/i.exec(authorization);
@@ -492,6 +513,8 @@ export function createIdentityRuntime(input: IdentityRuntimeInput) {
                 emailVerified: liveSession.emailVerified,
                 realm: 'reader',
               },
+              sessionId: liveSession.sessionId,
+              sessionExpiresAt: liveSession.sessionExpiresAt,
             };
       } catch (error) {
         const failure = asRuntimeBuildFailure(
@@ -508,70 +531,17 @@ export function createIdentityRuntime(input: IdentityRuntimeInput) {
       }
     }
 
-    let sessionAuth: ReturnType<typeof createIdentityAuth>;
-    try {
-      sessionAuth = readerAuth('deferred');
-    } catch (error) {
-      const failure = asRuntimeBuildFailure(
-        error,
-        'auth',
-        settings?.effective.environment ?? buildFailureEnvironment(input.env),
-      );
-      logSessionResolveFailure({
-        phase: failure.phase,
-        requestId,
-        environment: failure.environment,
-      });
-      throw failure.original;
-    }
+    // A Reader cookie is never an authorization credential. Administrator
+    // sessions are resolved independently by resolveAdministratorSessionContext.
+    return null;
+  }
 
-    let engineSession: unknown;
-    try {
-      // Bypass the signed cookie cache so revoked sessions cannot authorize
-      // through cached payload; the Better Auth/D1 store remains authoritative.
-      engineSession = await sessionAuth.api.getSession({
-        headers,
-        query: { disableCookieCache: true },
-      });
-    } catch (error) {
-      logSessionResolveFailure({
-        phase: 'session',
-        requestId,
-        environment: settings?.effective.environment,
-      });
-      throw error;
-    }
-    if (engineSession === null) return null;
-    const session = toSessionContext(engineSession);
-    if (session === null) return null;
-    try {
-      const reader = await input.env.DB.prepare(
-        `SELECT u.role, ras.state AS access_state,
-                  EXISTS (
-                    SELECT 1 FROM reader_deletion_request AS deletion
-                    WHERE deletion.user_id = u.id
-                      AND deletion.state IN ('pending_review', 'approved')
-                  ) AS deletion_active
-           FROM user AS u
-           LEFT JOIN reader_access_state AS ras ON ras.user_id = u.id
-           WHERE u.id = ? LIMIT 1`,
-      )
-        .bind(session.user.id)
-        .first<{ role: string | null; access_state: string | null; deletion_active: number }>();
-      return reader !== null &&
-        reader.role !== 'admin' &&
-        reader.access_state !== 'disabled' &&
-        reader.deletion_active === 0
-        ? session
-        : null;
-    } catch (error) {
-      logSessionResolveFailure({
-        phase: 'session',
-        requestId,
-        environment: settings?.effective.environment,
-      });
-      throw error;
-    }
+  async function resolveSessionContext(
+    headers: Headers,
+    requestId?: string,
+  ): Promise<SessionContext | null> {
+    const resolved = await resolveReaderBearerSession(headers, requestId);
+    return resolved === null ? null : { user: resolved.user };
   }
 
   async function resolveAdministratorSessionContext(
@@ -751,9 +721,11 @@ export function createIdentityRuntime(input: IdentityRuntimeInput) {
     sealSocialIdentityUnlinkNotice,
     administration: () => adminAuth('deferred'),
     readerState: readerStateAuth,
+    readerStateOptions,
     readerJwtConfig,
     cookieMutationAllowed,
     resolveSessionContext,
+    resolveReaderBearerSession,
     resolveAdministratorSessionContext,
   };
   return runtime;

@@ -3,8 +3,6 @@ import type { JWTVerifyGetKey } from 'jose';
 import { isGoogleBrowserBinding, verifyGoogleCredential } from './google-login.js';
 
 export const GOOGLE_LINK_NONCE_LIFETIME_SECONDS = 300;
-export const GOOGLE_LINK_BROWSER_COOKIE = 'reader_google_link_browser';
-
 export interface GoogleLinkNonce {
   readonly nonce: string;
   readonly expiresInSeconds: number;
@@ -34,28 +32,6 @@ function randomToken(): string {
 async function digest(value: string): Promise<string> {
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
   return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('');
-}
-
-export function googleLinkBrowserBindingCookie(value: string, secure: boolean): string {
-  return [
-    `${GOOGLE_LINK_BROWSER_COOKIE}=${value}`,
-    'HttpOnly',
-    'SameSite=Lax',
-    'Path=/v1/auth/google/link',
-    `Max-Age=${String(GOOGLE_LINK_NONCE_LIFETIME_SECONDS)}`,
-    ...(secure ? ['Secure'] : []),
-  ].join('; ');
-}
-
-export function clearGoogleLinkBrowserBindingCookie(secure: boolean): string {
-  return [
-    `${GOOGLE_LINK_BROWSER_COOKIE}=`,
-    'HttpOnly',
-    'SameSite=Lax',
-    'Path=/v1/auth/google/link',
-    'Max-Age=0',
-    ...(secure ? ['Secure'] : []),
-  ].join('; ');
 }
 
 export async function createGoogleLinkNonce(input: {

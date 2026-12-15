@@ -490,7 +490,7 @@ describe('service-key first Administrator creation', () => {
     );
     expect(registered.status).toBe(201);
     const readerLogin = await app.request(
-      '/v1/auth/login',
+      '/v1/auth/reader-session/login',
       {
         method: 'POST',
         headers: { 'content-type': 'application/json' },

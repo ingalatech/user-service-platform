@@ -201,7 +201,7 @@ describe('generated OpenAPI artifact', () => {
     ).toBe('#/components/schemas/IdentityProblemDetails');
   });
 
-  it('describes the current-User and sign-out operations (ticket #11)', async () => {
+  it('describes current User and canonical Reader JWT login/logout operations', async () => {
     const raw = await readFile(artifactPath, 'utf8');
     const document = JSON.parse(raw) as {
       components: {
@@ -223,7 +223,14 @@ describe('generated OpenAPI artifact', () => {
     };
 
     expect(document.paths['/v1/me']?.get?.operationId).toBe('getCurrentUser');
-    expect(document.paths['/v1/auth/sign-out']?.post?.operationId).toBe('signOutIdentity');
+    expect(document.paths['/v1/auth/login']).toBeUndefined();
+    expect(document.paths['/v1/auth/sign-out']).toBeUndefined();
+    expect(document.paths['/v1/auth/reader-session/login']?.post?.operationId).toBe(
+      'loginReaderWithPasswordJwtSession',
+    );
+    expect(document.paths['/v1/auth/reader-session/logout']?.post?.operationId).toBe(
+      'logoutReaderJwtSession',
+    );
 
     // Application-owned success contracts without server-implementation refs.
     expect(
@@ -231,9 +238,15 @@ describe('generated OpenAPI artifact', () => {
         ?.$ref,
     ).toBe('#/components/schemas/CurrentUser');
     expect(
-      document.paths['/v1/auth/sign-out']?.post?.responses?.['200']?.content?.['application/json']
-        ?.schema?.$ref,
-    ).toBe('#/components/schemas/SignOutResult');
+      document.paths['/v1/auth/reader-session/login']?.post?.responses?.['200']?.content?.[
+        'application/json'
+      ]?.schema?.$ref,
+    ).toBe('#/components/schemas/ReaderJwtCredentials');
+    expect(
+      document.paths['/v1/auth/reader-session/logout']?.post?.responses?.['200']?.content?.[
+        'application/json'
+      ]?.schema?.$ref,
+    ).toBe('#/components/schemas/ReaderJwtLogoutResult');
 
     // Identity responses use the Identity-owned Problem Details extension.
     expect(

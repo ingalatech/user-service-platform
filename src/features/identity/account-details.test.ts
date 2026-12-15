@@ -9,6 +9,7 @@ const workerEnv = env;
 const testMigrations = env.TEST_MIGRATIONS as D1Migration[];
 const mailer = new InMemoryAuthMailer();
 const app = createApp({ authMailer: mailer });
+const refreshTokens = new Map<string, string>();
 
 function testEnv(overrides: Partial<Env> = {}): Env {
   return {
@@ -27,7 +28,10 @@ async function request(
 ): Promise<Response> {
   const headers: Record<string, string> = {};
   if (init.body !== undefined) headers['content-type'] = 'application/json';
-  if (init.cookie !== undefined) headers.cookie = init.cookie;
+  if (init.cookie !== undefined) {
+    if (init.cookie.includes('=')) headers.cookie = init.cookie;
+    else headers.authorization = `Bearer ${init.cookie}`;
+  }
   return app.request(
     path,
     {
@@ -37,12 +41,6 @@ async function request(
     },
     testEnv(),
   );
-}
-
-function sessionCookie(response: Response): string {
-  const cookie = response.headers.get('set-cookie')?.split(';')[0];
-  if (cookie === undefined || cookie.length === 0) throw new Error('Expected a session cookie.');
-  return cookie;
 }
 
 async function signedInUser(email: string): Promise<string> {
@@ -58,12 +56,26 @@ async function signedInUser(email: string): Promise<string> {
   expect((await request('/v1/auth/verify-email', { method: 'POST', body: { token } })).status).toBe(
     200,
   );
-  const login = await request('/v1/auth/login', {
+  const login = await request('/v1/auth/reader-session/login', {
     method: 'POST',
     body: { email, password: 'Correct-horse-41' },
   });
   expect(login.status).toBe(200);
-  return sessionCookie(login);
+  const credentials = (await login.json()) as {
+    readonly accessToken: string;
+    readonly refreshToken: string;
+  };
+  refreshTokens.set(credentials.accessToken, credentials.refreshToken);
+  return credentials.accessToken;
+}
+
+async function logoutReader(accessToken: string): Promise<Response> {
+  const refreshToken = refreshTokens.get(accessToken);
+  if (refreshToken === undefined) throw new Error('Expected a Reader renewal credential.');
+  return request('/v1/auth/reader-session/logout', {
+    method: 'POST',
+    body: { refreshToken },
+  });
 }
 
 beforeAll(async () => applyD1Migrations(workerEnv.DB, testMigrations));
@@ -79,6 +91,7 @@ beforeEach(async () => {
     workerEnv.DB.prepare('DELETE FROM "user"'),
   ]);
   mailer.clear();
+  refreshTokens.clear();
 });
 
 describe('Account Details HTTP boundary', () => {
@@ -121,10 +134,8 @@ describe('Account Details HTTP boundary', () => {
     expect(storedUser).not.toBeNull();
     expect(storedUser?.updated_at).toBeGreaterThanOrEqual(updateStartedAtSeconds - 1);
     expect(storedUser?.updated_at).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) + 1);
-    const updatedSessionCookie = updated.headers.get('set-cookie');
-    expect(updatedSessionCookie).not.toBeNull();
-    const patchCookie = updatedSessionCookie?.split(';')[0] ?? cookie;
-    const sessionAfterPatch = await request('/v1/me', { cookie: patchCookie });
+    expect(updated.headers.getSetCookie()).toEqual([]);
+    const sessionAfterPatch = await request('/v1/me', { cookie });
     expect(sessionAfterPatch.status).toBe(200);
     expect(await sessionAfterPatch.json()).toMatchObject({ email: 'details@example.com' });
 
@@ -194,8 +205,10 @@ describe('Account Details HTTP boundary', () => {
     });
   });
 
-  it('commits Account Details and returns the session cookie when the post-commit session read would fail', async () => {
+  it('commits Account Details without issuing a cookie when the post-commit session read fails', async () => {
     const cookie = await signedInUser('post-commit@example.com');
+    const preflight = await request('/v1/account-details', { cookie });
+    expect(preflight.status, await preflight.clone().text()).toBe(200);
 
     await workerEnv.DB.prepare(
       'CREATE TRIGGER expire_session_after_account_details_update AFTER UPDATE OF first_name ON "user" BEGIN UPDATE "session" SET expires_at = 0 WHERE user_id = NEW.id; END',
@@ -208,27 +221,28 @@ describe('Account Details HTTP boundary', () => {
         cookie,
         body: { firstName: 'Persisted despite read failure' },
       });
-      expect(updated.status).toBe(204);
+      expect(updated.status, await updated.clone().text()).toBe(204);
       expect(await updated.text()).toBe('');
       expect(updated.headers.get('cache-control')).toBe('private, no-store');
-      expect(updated.headers.get('set-cookie')).not.toBeNull();
+      expect(updated.headers.getSetCookie()).toEqual([]);
 
       const unreadableSession = await request('/v1/me', {
-        cookie: updated.headers.get('set-cookie')?.split(';')[0] ?? cookie,
+        cookie,
       });
       expect(unreadableSession.status).toBe(401);
     } finally {
       await workerEnv.DB.prepare('DROP TRIGGER expire_session_after_account_details_update').run();
     }
 
-    const freshLogin = await request('/v1/auth/login', {
+    const freshLogin = await request('/v1/auth/reader-session/login', {
       method: 'POST',
       body: { email: 'post-commit@example.com', password: 'Correct-horse-41' },
     });
     expect(freshLogin.status).toBe(200);
-    const freshCookie = sessionCookie(freshLogin);
+    const freshAccessToken = ((await freshLogin.json()) as { readonly accessToken: string })
+      .accessToken;
     const persisted = await request('/v1/account-details', {
-      cookie: freshCookie,
+      cookie: freshAccessToken,
     });
     expect(persisted.status).toBe(200);
     expect(await persisted.json()).toMatchObject({ firstName: 'Persisted despite read failure' });
@@ -269,7 +283,7 @@ describe('Account Details HTTP boundary', () => {
       ).status,
     ).toBe(401);
 
-    await request('/v1/auth/sign-out', { method: 'POST', body: {}, cookie });
+    await logoutReader(cookie);
     expect((await request('/v1/account-details', { cookie })).status).toBe(401);
   });
 

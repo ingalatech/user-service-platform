@@ -42,7 +42,11 @@ async function request(
       method,
       headers: {
         ...(options.body === undefined ? {} : { 'content-type': 'application/json' }),
-        ...(options.cookie === undefined ? {} : { cookie: options.cookie }),
+        ...(options.cookie === undefined
+          ? {}
+          : !options.cookie.includes('=') && options.cookie.split('.').length === 3
+            ? { authorization: `Bearer ${options.cookie}` }
+            : { cookie: options.cookie }),
         ...options.headers,
       },
       ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
@@ -59,10 +63,10 @@ function tokenFromLastMessage(): string {
   return token;
 }
 
-function cookieFrom(response: Response): string {
-  const cookie = response.headers.get('set-cookie')?.split(';')[0]?.trim();
-  if (cookie === undefined || cookie.length === 0) throw new Error('Expected an auth cookie.');
-  return cookie;
+async function cookieFrom(response: Response): Promise<string> {
+  const body = (await response.json()) as { readonly accessToken?: string };
+  if (body.accessToken === undefined) throw new Error('Expected a Reader access token.');
+  return body.accessToken;
 }
 
 async function bootstrapAdministrator(): Promise<string> {
@@ -96,11 +100,12 @@ async function registerReader(email = 'deletion-reader@example.com'): Promise<{
     (await request('/v1/auth/verify-email', 'POST', { body: { token: tokenFromLastMessage() } }))
       .status,
   ).toBe(200);
-  const login = await request('/v1/auth/login', 'POST', {
+  const login = await request('/v1/auth/reader-session/login', 'POST', {
     body: { email, password: 'Correct-horse-42' },
   });
   expect(login.status).toBe(200);
-  return { id: identity.id, cookie: cookieFrom(login) };
+  const token = await cookieFrom(login);
+  return { id: identity.id, cookie: token };
 }
 
 async function registerUnverifiedReader(email: string): Promise<string> {
@@ -396,7 +401,7 @@ describe('Reader deletion-request HTTP workflow', () => {
       target_id: reader.id,
       retention: 86_400_000,
     });
-    const loginAfterRequest = await request('/v1/auth/login', 'POST', {
+    const loginAfterRequest = await request('/v1/auth/reader-session/login', 'POST', {
       body: { email: 'deletion-reader@example.com', password: 'Correct-horse-42' },
     });
     expect(loginAfterRequest.status).not.toBe(200);
@@ -944,7 +949,6 @@ describe('Reader deletion-request HTTP workflow', () => {
     });
     const requestBody = (await created.json()) as { requestId: string };
     const transitionPath = `/v1/admin/users/${reader.id}/deletion-requests/${requestBody.requestId}/status`;
-
     const anonymous = await request(
       '/v1/admin/users/missing/deletion-requests/missing/status',
       'PUT',
@@ -955,8 +959,9 @@ describe('Reader deletion-request HTTP workflow', () => {
     );
     expect(anonymous.status).toBe(401);
     expect(await anonymous.json()).toMatchObject({ code: 'unauthenticated' });
+    const readerActorIdentity = await registerReader('deletion-actor@example.com');
     const readerActor = await request(transitionPath, 'PUT', {
-      cookie: reader.cookie,
+      cookie: readerActorIdentity.cookie,
       headers: { 'if-match': '"1"', 'idempotency-key': 'reader-missing-note' },
       body: { state: 'approved' },
     });
@@ -1110,8 +1115,9 @@ describe('Reader deletion-request HTTP workflow', () => {
     expect(anonymous.status).toBe(401);
     expect(anonymous.headers.get('cache-control')).toBe('private, no-store');
     expect(await anonymous.json()).toMatchObject({ code: 'unauthenticated' });
+    const readerActorIdentity = await registerReader('deletion-race-actor@example.com');
     const readerActor = await request(missingReaderPath, 'POST', {
-      cookie: reader.cookie,
+      cookie: readerActorIdentity.cookie,
       headers: { 'if-match': '"1"', 'idempotency-key': 'reader-deletion' },
       body: {},
     });
@@ -1243,13 +1249,13 @@ describe('Reader deletion-request HTTP workflow', () => {
     expect(rehabilitated.status).toBe(200);
     expect(await rehabilitated.json()).toEqual({ state: 'active', changed: true, revision: 3 });
     expect((await request('/v1/me', 'GET', { cookie: reader.cookie })).status).toBe(401);
-    const newReaderSession = await request('/v1/auth/login', 'POST', {
+    const newReaderSession = await request('/v1/auth/reader-session/login', 'POST', {
       body: { email: 'reader-access-transition@example.com', password: 'Correct-horse-42' },
     });
     expect(newReaderSession.status).toBe(200);
-    expect((await request('/v1/me', 'GET', { cookie: cookieFrom(newReaderSession) })).status).toBe(
-      200,
-    );
+    expect(
+      (await request('/v1/me', 'GET', { cookie: await cookieFrom(newReaderSession) })).status,
+    ).toBe(200);
     const noop = await request(path, 'PUT', {
       cookie: administratorCookie,
       headers: { 'if-match': '"3"' },

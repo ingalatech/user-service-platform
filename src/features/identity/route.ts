@@ -58,10 +58,7 @@ import {
   AdminReaderSocialIdentityParamsSchema,
   AdminReaderSocialIdentityUnlinkSchema,
   AuthConfigSchema,
-  GoogleLoginNonceSchema,
   GoogleLoginNonceRequestSchema,
-  GoogleLoginRequestSchema,
-  GoogleLoginResultSchema,
   GoogleReaderJwtNonceSchema,
   GoogleReaderJwtLoginRequestSchema,
   GoogleReaderJwtLoginResultSchema,
@@ -69,7 +66,6 @@ import {
   ReaderJwtRefreshResultSchema,
   ReaderJwtLogoutRequestSchema,
   ReaderJwtLogoutResultSchema,
-  GoogleRedirectStartSchema,
   GoogleRedirectStartRequestSchema,
   GoogleRedirectCodeExchangeRequestSchema,
   ReaderJwtCredentialsSchema,
@@ -480,28 +476,6 @@ export const registerWithoutNameRoute = createRoute({
   },
 });
 
-export const loginRoute = createRoute({
-  method: 'post',
-  path: '/auth/login',
-  operationId: 'loginIdentity',
-  summary: 'Establish an email/password session',
-  description:
-    'Authenticates an email/password identity. While the deployment policy ' +
-    'requires verified email, unverified accounts receive a machine-readable ' +
-    'verification-required failure instead of a session.',
-  tags: ['identity'],
-  request: {
-    body: { content: { 'application/json': { schema: LoginRequestSchema } } },
-  },
-  responses: {
-    200: {
-      content: { 'application/json': { schema: LoginResultSchema } },
-      description: 'Authenticated. The session travels in the Set-Cookie header.',
-    },
-    ...problemResponses('Authentication failure as RFC 9457 Problem Details.'),
-  },
-});
-
 export const verifyEmailRoute = createRoute({
   method: 'post',
   path: '/auth/verify-email',
@@ -679,24 +653,6 @@ export const deleteAccountPhotoRoute = createRoute({
   },
 });
 
-export const signOutRoute = createRoute({
-  method: 'post',
-  path: '/auth/sign-out',
-  operationId: 'signOutIdentity',
-  summary: 'Invalidate the current session',
-  description:
-    'Invalidates the session carried by the request cookies. Subsequent ' +
-    'authenticated-only requests with that session no longer resolve a User.',
-  tags: ['identity'],
-  responses: {
-    200: {
-      content: { 'application/json': { schema: SignOutResultSchema } },
-      description: 'The session was invalidated.',
-    },
-    ...problemResponses('Sign-out failure as RFC 9457 Problem Details.'),
-  },
-});
-
 export const readerStateRoute = createRoute({
   method: 'post',
   path: '/auth/reader-state',
@@ -757,46 +713,6 @@ export const authConfigRoute = createRoute({
       description: 'The effective public authentication configuration.',
     },
     ...problemResponses('Configuration failure as RFC 9457 Problem Details.'),
-  },
-});
-
-export const googleLoginNonceRoute = createRoute({
-  method: 'post',
-  path: '/auth/google/nonce',
-  operationId: 'createGoogleLoginNonce',
-  summary: 'Create a browser-bound one-time nonce for Google login',
-  description:
-    'Creates a short-lived nonce for a Google Identity Services callback and binds it to an HttpOnly browser cookie. The button and One Tap use this same operation.',
-  tags: ['identity'],
-  request: {
-    body: { content: { 'application/json': { schema: GoogleLoginNonceRequestSchema } } },
-  },
-  responses: {
-    200: {
-      content: { 'application/json': { schema: GoogleLoginNonceSchema } },
-      description: 'The nonce to pass to Google Identity Services.',
-    },
-    ...problemResponses('Google login is disabled or the request origin is not authorized.'),
-  },
-});
-
-export const googleLoginRoute = createRoute({
-  method: 'post',
-  path: '/auth/google/login',
-  operationId: 'loginReaderWithGoogle',
-  summary: 'Sign in or register a Reader with a Google Identity Services credential',
-  description:
-    'Validates a Google ID token and its browser-bound one-use nonce. An eligible linked Reader signs in by Google sub. An eligible existing Reader may be auto-linked only when its local email is verified and Google verifies an authoritative Gmail or Workspace mailbox. Otherwise, a new Reader may be created only when public registration is enabled and Google verified the email. Non-authoritative mailboxes require local verification before access.',
-  tags: ['identity'],
-  request: {
-    body: { content: { 'application/json': { schema: GoogleLoginRequestSchema } } },
-  },
-  responses: {
-    200: {
-      content: { 'application/json': { schema: GoogleLoginResultSchema } },
-      description: 'The standard Reader session cookie was established.',
-    },
-    ...problemResponses('Credential, nonce, authorization or session failure.'),
   },
 });
 
@@ -897,28 +813,6 @@ export const readerJwtLogoutRoute = createRoute({
       description: 'The Reader JWT session was revoked.',
     },
     ...problemResponses('Renewal credential or Reader session is invalid.'),
-  },
-});
-
-export const googleRedirectStartRoute = createRoute({
-  method: 'post',
-  path: '/auth/google/redirect',
-  operationId: 'startGoogleReaderRedirectLogin',
-  summary: 'Start Google Reader login by OAuth redirect',
-  description:
-    'Starts a browser-bound Authorization Code flow for the exact Consumer Origin; accepts no return destination.',
-  tags: ['identity'],
-  request: {
-    body: { content: { 'application/json': { schema: GoogleRedirectStartRequestSchema } } },
-  },
-  responses: {
-    200: {
-      content: { 'application/json': { schema: GoogleRedirectStartSchema } },
-      description: 'Google authorization URL.',
-    },
-    ...problemResponses(
-      'Google redirect login is disabled or the Consumer Origin is not registered.',
-    ),
   },
 });
 

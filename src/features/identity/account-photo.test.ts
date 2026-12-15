@@ -82,7 +82,11 @@ function request(path: string, options: HttpRequestOptions = {}): Promise<Respon
       {
         method: options.method ?? 'GET',
         headers: {
-          ...(options.cookie === undefined ? {} : { cookie: options.cookie }),
+          ...(options.cookie === undefined
+            ? {}
+            : options.cookie.includes('=')
+              ? { cookie: options.cookie }
+              : { authorization: `Bearer ${options.cookie}` }),
           ...(options.headers ?? {}),
         },
         ...(options.body === undefined ? {} : { body: options.body }),
@@ -90,13 +94,6 @@ function request(path: string, options: HttpRequestOptions = {}): Promise<Respon
       testEnv(options.env),
     ),
   );
-}
-
-function cookieFrom(response: Response): string {
-  const cookie = response.headers.get('set-cookie')?.split(';')[0];
-  if (cookie === undefined || cookie.length === 0)
-    throw new Error('Expected an auth session cookie.');
-  return cookie;
 }
 
 async function verificationFor(email: string) {
@@ -138,13 +135,13 @@ async function signedInUser(): Promise<string> {
       })
     ).status,
   ).toBe(200);
-  return cookieFrom(
-    await request('/v1/auth/login', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ email, password: 'Correct-horse-41' }),
-    }),
-  );
+  const login = await request('/v1/auth/reader-session/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email, password: 'Correct-horse-41' }),
+  });
+  expect(login.status).toBe(200);
+  return ((await login.json()) as { readonly accessToken: string }).accessToken;
 }
 
 async function signedInAdmin(): Promise<string> {
@@ -298,7 +295,7 @@ describe('Account Photo HTTP boundary', () => {
         {
           method: 'POST',
           headers: {
-            cookie,
+            authorization: `Bearer ${cookie}`,
             'content-type': 'image/webp',
             'content-length': String(VALID_WEBP.byteLength),
           },
@@ -447,7 +444,7 @@ describe('Account Photo HTTP boundary', () => {
       {
         method: 'POST',
         headers: {
-          cookie,
+          authorization: `Bearer ${cookie}`,
           'content-type': 'image/png',
           'content-length': String(corrupted.byteLength),
         },
@@ -935,7 +932,7 @@ describe('Account Photo HTTP boundary', () => {
       {
         method: 'POST',
         headers: {
-          cookie,
+          authorization: `Bearer ${cookie}`,
           'content-type': 'image/jpeg',
           'content-length': String(VALID_JPEG.byteLength),
         },

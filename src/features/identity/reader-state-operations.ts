@@ -1,7 +1,7 @@
 import type { ConsumerJsonWebKey, ConsumerJwksResponse, ReaderStateResponse } from './contract.js';
 import { callIdentityEngine, readIdentityEngineFailure } from './engine-result.js';
 import type { IdentityRuntime } from './identity-runtime.js';
-import { extractReaderStateExpiry } from './reader-state.js';
+import { capReaderStateExpirySeconds, extractReaderStateExpiry } from './reader-state.js';
 
 export type ReaderStateIssueResult =
   | { readonly kind: 'issued'; readonly value: ReaderStateResponse }
@@ -68,10 +68,29 @@ export function createReaderStateOperations(runtime: IdentityRuntime): ReaderSta
         return { kind: 'internal-error' };
       }
 
-      const session = await runtime.resolveSessionContext(headers, requestId);
+      const session = await runtime.resolveReaderBearerSession(headers, requestId);
       if (session === null) return { kind: 'unauthenticated' };
+      const nowSeconds = Math.floor(Date.now() / 1_000);
+      const expiresAt = capReaderStateExpirySeconds({
+        nowSeconds,
+        ttlSeconds: runtime.readerStateOptions().ttlSeconds,
+        sessionExpirySeconds: session.sessionExpiresAt,
+      });
+      if (expiresAt <= nowSeconds) return { kind: 'unauthenticated' };
       const result = await callIdentityEngine(() =>
-        readerStateAuth.api.getToken({ headers, asResponse: true }),
+        readerStateAuth.api.signJWT({
+          body: {
+            payload: {
+              sub: session.user.id,
+              iss: runtime.readerStateOptions().issuer,
+              aud: runtime.readerStateOptions().audience,
+              iat: nowSeconds,
+              exp: expiresAt,
+              entitlements: [],
+            },
+          },
+          asResponse: true,
+        }),
       );
       if (!(result instanceof Response)) {
         return result.status >= 500 ? { kind: 'internal-error' } : { kind: 'unauthenticated' };
@@ -84,8 +103,7 @@ export function createReaderStateOperations(runtime: IdentityRuntime): ReaderSta
       }
       const token = asRecord(await result.json().catch(() => null))?.token;
       if (typeof token !== 'string' || token.length === 0) return { kind: 'internal-error' };
-      const expiresAt = extractReaderStateExpiry(token);
-      if (expiresAt === null) return { kind: 'internal-error' };
+      if (extractReaderStateExpiry(token) !== expiresAt) return { kind: 'internal-error' };
       return { kind: 'issued', value: { readerState: token, expiresAt } };
     },
 

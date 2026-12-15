@@ -33,25 +33,13 @@ function testEnv(overrides: Partial<Env> = {}): Env {
   };
 }
 
-function headers(cookie?: string): Headers {
+function headers(accessToken?: string): Headers {
   const result = new Headers({
     origin: consumerOrigin,
     'content-type': 'application/json',
   });
-  if (cookie !== undefined) result.set('cookie', cookie);
+  if (accessToken !== undefined) result.set('authorization', `Bearer ${accessToken}`);
   return result;
-}
-
-function cookiePair(value: string): string {
-  return value.split(';', 1)[0] ?? '';
-}
-
-function cookies(response: Response): string[] {
-  return response.headers.getSetCookie().map(cookiePair).filter(Boolean);
-}
-
-function combineCookies(...values: (string | undefined)[]): string {
-  return values.filter((value): value is string => value !== undefined).join('; ');
 }
 
 async function signCredential(input: {
@@ -78,35 +66,34 @@ async function beginLogin(
   subject: string,
 ): Promise<{ readonly cookie: string; readonly nonce: string }> {
   const started = await app.request(
-    '/v1/auth/google/nonce',
+    '/v1/auth/google/session/nonce',
     { method: 'POST', headers: headers(), body: '{}' },
     testEnv(),
   );
-  const nonceBody = (await started.json()) as { readonly nonce: string };
-  const browserCookie = cookies(started).find((value) =>
-    value.startsWith('reader_google_login_browser='),
-  );
-  if (browserCookie === undefined) throw new Error('Expected the login browser-binding cookie.');
+  const nonceBody = (await started.json()) as {
+    readonly nonce: string;
+    readonly loginVerifier: string;
+  };
   const credential = await signCredential({ nonce: nonceBody.nonce, subject });
   const login = await app.request(
-    '/v1/auth/google/login',
+    '/v1/auth/google/session',
     {
       method: 'POST',
-      headers: headers(browserCookie),
-      body: JSON.stringify({ credential }),
+      headers: headers(),
+      body: JSON.stringify({ credential, loginVerifier: nonceBody.loginVerifier }),
     },
     testEnv(),
   );
-  const readerCookie = cookies(login).find((value) =>
-    value.startsWith('rch-reader.session_token='),
-  );
-  if (readerCookie === undefined) throw new Error('Expected a Reader session cookie.');
-  return { cookie: readerCookie, nonce: nonceBody.nonce };
+  const tokens = (await login.json()) as { readonly accessToken: string; readonly kind: string };
+  if (login.status !== 200 || tokens.kind !== 'authenticated')
+    throw new Error('Expected a Reader JWT session.');
+  return { cookie: tokens.accessToken, nonce: nonceBody.nonce };
 }
 
 async function beginLink(readerCookie: string): Promise<{
   readonly cookie: string;
   readonly nonce: string;
+  readonly linkVerifier: string;
   readonly response: Response;
 }> {
   const response = await app.request(
@@ -114,19 +101,24 @@ async function beginLink(readerCookie: string): Promise<{
     { method: 'POST', headers: headers(readerCookie), body: '{}' },
     testEnv(),
   );
-  const value = (await response.clone().json()) as { readonly nonce?: string };
-  const browserCookie = cookies(response).find((cookie) =>
-    cookie.startsWith('reader_google_link_browser='),
-  );
+  const value = (await response.clone().json()) as {
+    readonly nonce?: string;
+    readonly linkVerifier?: string;
+  };
   return {
-    cookie: combineCookies(readerCookie, browserCookie),
+    cookie: readerCookie,
     nonce: value.nonce ?? '',
+    linkVerifier: value.linkVerifier ?? '',
     response,
   };
 }
 
 async function finishLink(
-  started: { readonly cookie: string; readonly nonce: string },
+  started: {
+    readonly cookie: string;
+    readonly nonce: string;
+    readonly linkVerifier: string;
+  },
   subject: string,
   environment: Env = testEnv(),
 ): Promise<Response> {
@@ -136,7 +128,7 @@ async function finishLink(
     {
       method: 'POST',
       headers: headers(started.cookie),
-      body: JSON.stringify({ credential }),
+      body: JSON.stringify({ credential, linkVerifier: started.linkVerifier }),
     },
     environment,
   );
@@ -189,9 +181,7 @@ describe('Google Reader explicit-link HTTP contract', () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ kind: 'linked' });
-    expect(cookies(response).some((cookie) => cookie.startsWith('rch-reader.session_token='))).toBe(
-      false,
-    );
+    expect(response.headers.getSetCookie()).toEqual([]);
     expect(
       await workerEnv.DB.prepare(
         "SELECT user_id FROM account WHERE provider_id = 'google' AND account_id = ?",
@@ -276,13 +266,9 @@ describe('Google Reader explicit-link HTTP contract', () => {
     const secondSession = await beginLogin(primaryGoogleSub);
     const started = await beginLink(firstSession.cookie);
     const changedSessionAttempt = {
-      cookie: combineCookies(
-        secondSession.cookie,
-        cookies(started.response).find((cookie) =>
-          cookie.startsWith('reader_google_link_browser='),
-        ),
-      ),
+      cookie: secondSession.cookie,
       nonce: started.nonce,
+      linkVerifier: started.linkVerifier,
     };
 
     const response = await finishLink(changedSessionAttempt, 'session-swap-google-sub');
@@ -488,7 +474,7 @@ describe('Google Reader explicit-link HTTP contract', () => {
       testEnv({ AUTH_GOOGLE_ENABLED: 'false', AUTH_GOOGLE_CLIENT_ID: '' }),
     );
     const emailLogin = await app.request(
-      '/v1/auth/login',
+      '/v1/auth/reader-session/login',
       {
         method: 'POST',
         headers: headers(),

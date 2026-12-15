@@ -76,7 +76,7 @@ function fullWorkflowFetch(
     readerState: 'header.payload.signature',
     expiresAt: Math.floor(Date.now() / 1000) + 900,
   },
-  requests: { readonly request: string; readonly cookie: string | null }[] = [],
+  requests: { readonly request: string; readonly authorization: string | null }[] = [],
 ): typeof fetch {
   let anonymousMe = true;
   let verifiedLogin = false;
@@ -85,7 +85,7 @@ function fullWorkflowFetch(
     const path = new URL(requestPath(input)).pathname;
     requests.push({
       request: `${init?.method ?? 'GET'} ${path}`,
-      cookie: new Headers(init?.headers).get('cookie'),
+      authorization: new Headers(init?.headers).get('authorization'),
     });
     if (path === '/v1/health') return Promise.resolve(jsonResponse(200, { status: 'ok' }));
     if (path === '/v1/me') {
@@ -95,20 +95,20 @@ function fullWorkflowFetch(
       }
       return Promise.resolve(
         sessionActive
-          ? jsonResponse(200, { id: 'user' })
+          ? jsonResponse(200, { id: 'user', email })
           : jsonResponse(401, { code: 'unauthenticated' }),
       );
     }
     if (path === '/v1/auth/register')
       return Promise.resolve(jsonResponse(201, { emailVerified: false }));
-    if (path === '/v1/auth/login') {
+    if (path === '/v1/auth/reader-session/login') {
       if (!verifiedLogin) {
         verifiedLogin = true;
         return Promise.resolve(jsonResponse(403, { code: 'email-verification-required' }));
       }
       sessionActive = true;
       return Promise.resolve(
-        jsonResponse(200, { user: { id: 'user' } }, { 'set-cookie': 'session=opaque' }),
+        jsonResponse(200, { accessToken: 'reader.access.token', refreshToken: 'reader-refresh' }),
       );
     }
     if (path === '/v1/auth/request-verification')
@@ -121,7 +121,11 @@ function fullWorkflowFetch(
           ? jsonResponse(200, readerState)
           : jsonResponse(401, { code: 'unauthenticated' }),
       );
-    if (path === '/v1/auth/sign-out') {
+    if (path === '/v1/auth/reader-session/logout') {
+      const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
+        refreshToken?: string;
+      };
+      if (body.refreshToken !== 'reader-refresh') throw new Error('expected Reader refresh token');
       sessionActive = false;
       return Promise.resolve(jsonResponse(200, { status: 'ok' }));
     }
@@ -139,7 +143,7 @@ describe('interactive sandbox smoke', () => {
     const smokeEmail = environmentFile.AUTH_MAIL_ALLOWLIST.split(',')[0]?.trim() ?? email;
     const prompt = prompts(1, [password, token]);
     const output: string[] = [];
-    const requests: { readonly request: string; readonly cookie: string | null }[] = [];
+    const requests: { readonly request: string; readonly authorization: string | null }[] = [];
     vi.spyOn(console, 'log').mockImplementation((message: unknown) => {
       output.push(String(message));
     });
@@ -156,18 +160,18 @@ describe('interactive sandbox smoke', () => {
       'GET /v1/health',
       'GET /v1/me',
       'POST /v1/auth/register',
-      'POST /v1/auth/login',
+      'POST /v1/auth/reader-session/login',
       'POST /v1/auth/request-verification',
       'POST /v1/auth/verify-email',
-      'POST /v1/auth/login',
+      'POST /v1/auth/reader-session/login',
       'GET /v1/me',
       'POST /v1/auth/reader-state',
       'GET /v1/me',
-      'POST /v1/auth/sign-out',
+      'POST /v1/auth/reader-session/logout',
       'GET /v1/me',
       'POST /v1/auth/reader-state',
     ]);
-    expect(requests.map(({ cookie }) => cookie)).toEqual([
+    expect(requests.map(({ authorization }) => authorization)).toEqual([
       null,
       null,
       null,
@@ -175,12 +179,12 @@ describe('interactive sandbox smoke', () => {
       null,
       null,
       null,
-      'session=opaque',
-      'session=opaque',
-      'session=opaque',
-      'session=opaque',
-      'session=opaque',
-      'session=opaque',
+      'Bearer reader.access.token',
+      'Bearer reader.access.token',
+      'Bearer reader.access.token',
+      null,
+      'Bearer reader.access.token',
+      'Bearer reader.access.token',
     ]);
     expect(output.join('\n')).not.toContain(smokeEmail);
     expect(output.join('\n')).not.toContain(password);
@@ -192,48 +196,50 @@ describe('interactive sandbox smoke', () => {
     const environmentFile = testEnvironmentFile();
     const smokeEmail = environmentFile.AUTH_MAIL_ALLOWLIST.split(',')[0]?.trim() ?? email;
     const prompt = prompts(1, [password]);
-    const requests: { readonly request: string; readonly cookie: string | null }[] = [];
+    const requests: { readonly request: string; readonly authorization: string | null }[] = [];
+    let signedOut = false;
     const fetchImpl: typeof fetch = (input, init) => {
       const path = new URL(requestPath(input)).pathname;
       requests.push({
         request: `${init?.method ?? 'GET'} ${path}`,
-        cookie: new Headers(init?.headers).get('cookie'),
+        authorization: new Headers(init?.headers).get('authorization'),
       });
       if (path === '/v1/health') return Promise.resolve(jsonResponse(200, { status: 'ok' }));
       if (path === '/v1/me') {
         return Promise.resolve(
           requests.filter(({ request }) => request.endsWith(' /v1/me')).length === 1
             ? jsonResponse(401, { code: 'unauthenticated' })
-            : requests.some(({ request }) => request === 'POST /v1/auth/sign-out')
-              ? requests.at(-1)?.cookie === 'session=opaque'
-                ? jsonResponse(401, { code: 'unauthenticated' })
-                : jsonResponse(200, { id: 'user' })
-              : jsonResponse(200, { id: 'user' }),
+            : signedOut
+              ? jsonResponse(401, { code: 'unauthenticated' })
+              : jsonResponse(200, { id: 'user', email }),
         );
       }
       if (path === '/v1/auth/register')
         return Promise.resolve(jsonResponse(201, { emailVerified: false }));
-      if (path === '/v1/auth/login')
+      if (path === '/v1/auth/reader-session/login')
         return Promise.resolve(
-          jsonResponse(200, { user: { id: 'user' } }, { 'set-cookie': 'session=opaque' }),
+          jsonResponse(200, { accessToken: 'reader.access.token', refreshToken: 'reader-refresh' }),
         );
       if (path === '/v1/auth/request-verification')
         return Promise.resolve(jsonResponse(202, { status: 'ok' }));
       if (path === '/v1/auth/reader-state')
         return Promise.resolve(
-          requests.some(({ request }) => request === 'POST /v1/auth/sign-out')
-            ? requests.at(-1)?.cookie === 'session=opaque'
-              ? jsonResponse(401, { code: 'unauthenticated' })
-              : jsonResponse(200, {
-                  readerState: 'header.payload.signature',
-                  expiresAt: Math.floor(Date.now() / 1000) + 900,
-                })
+          signedOut
+            ? jsonResponse(401, { code: 'unauthenticated' })
             : jsonResponse(200, {
                 readerState: 'header.payload.signature',
                 expiresAt: Math.floor(Date.now() / 1000) + 900,
               }),
         );
-      if (path === '/v1/auth/sign-out') return Promise.resolve(jsonResponse(200, { status: 'ok' }));
+      if (path === '/v1/auth/reader-session/logout') {
+        const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
+          refreshToken?: string;
+        };
+        if (body.refreshToken !== 'reader-refresh')
+          throw new Error('expected Reader refresh token');
+        signedOut = true;
+        return Promise.resolve(jsonResponse(200, { kind: 'signed-out' }));
+      }
       throw new Error(`unexpected request ${path}`);
     };
 
@@ -243,27 +249,27 @@ describe('interactive sandbox smoke', () => {
       'GET /v1/health',
       'GET /v1/me',
       'POST /v1/auth/register',
-      'POST /v1/auth/login',
+      'POST /v1/auth/reader-session/login',
       'GET /v1/me',
       'POST /v1/auth/request-verification',
       'POST /v1/auth/reader-state',
       'GET /v1/me',
-      'POST /v1/auth/sign-out',
+      'POST /v1/auth/reader-session/logout',
       'GET /v1/me',
       'POST /v1/auth/reader-state',
     ]);
-    expect(requests.map(({ cookie }) => cookie)).toEqual([
+    expect(requests.map(({ authorization }) => authorization)).toEqual([
       null,
       null,
       null,
       null,
-      'session=opaque',
+      'Bearer reader.access.token',
       null,
-      'session=opaque',
-      'session=opaque',
-      'session=opaque',
-      'session=opaque',
-      'session=opaque',
+      'Bearer reader.access.token',
+      'Bearer reader.access.token',
+      null,
+      'Bearer reader.access.token',
+      'Bearer reader.access.token',
     ]);
     expect(smokeEmail).toBeTruthy();
   });
@@ -291,13 +297,16 @@ describe('interactive sandbox smoke', () => {
               ? jsonResponse(401, { code: 'unauthenticated' })
               : signedOut
                 ? jsonResponse(401, { code: 'unauthenticated' })
-                : jsonResponse(200, { id: 'user' }),
+                : jsonResponse(200, { id: 'user', email }),
           );
         if (path === '/v1/auth/register')
           return Promise.resolve(jsonResponse(201, { emailVerified: false }));
-        if (path === '/v1/auth/login')
+        if (path === '/v1/auth/reader-session/login')
           return Promise.resolve(
-            jsonResponse(200, { user: { id: 'user' } }, { 'set-cookie': 'session=opaque' }),
+            jsonResponse(200, {
+              accessToken: 'reader.access.token',
+              refreshToken: 'reader-refresh',
+            }),
           );
         if (path === '/v1/auth/request-verification')
           return Promise.resolve(jsonResponse(202, { status: 'ok' }));
@@ -310,7 +319,7 @@ describe('interactive sandbox smoke', () => {
                   expiresAt: Math.floor(Date.now() / 1000) + 900,
                 }),
           );
-        if (path === '/v1/auth/sign-out') {
+        if (path === '/v1/auth/reader-session/logout') {
           signedOut = true;
           return Promise.resolve(jsonResponse(200, { status: 'ok' }));
         }
@@ -413,7 +422,7 @@ describe('interactive sandbox smoke', () => {
           return Promise.resolve(jsonResponse(401, { code: 'unauthenticated' }));
         if (path === '/v1/auth/register')
           return Promise.resolve(jsonResponse(201, { emailVerified: false }));
-        if (path === '/v1/auth/login')
+        if (path === '/v1/auth/reader-session/login')
           return Promise.resolve(jsonResponse(403, { code: 'email-verification-required' }));
         return Promise.resolve(jsonResponse(202, { status: 'ok' }));
       },

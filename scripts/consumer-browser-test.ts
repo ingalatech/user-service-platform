@@ -88,6 +88,7 @@ async function stopWorker(child: ChildProcess): Promise<void> {
 interface TrackedRequests {
   readonly me: number;
   readonly readerState: number;
+  readonly sessionRefresh: number;
   readonly jwks: number;
 }
 
@@ -97,6 +98,7 @@ interface TrackedRequests {
 function createTracker() {
   let me = 0;
   let readerState = 0;
+  let sessionRefresh = 0;
   let jwks = 0;
   return {
     watch(page: Page): void {
@@ -104,16 +106,18 @@ function createTracker() {
         const pathname = new URL(request.url()).pathname;
         if (pathname === '/v1/me') me += 1;
         else if (pathname === '/v1/auth/reader-state') readerState += 1;
+        else if (pathname === '/v1/auth/reader-session/refresh') sessionRefresh += 1;
         else if (pathname === '/v1/auth/jwks') jwks += 1;
       });
     },
     reset(): void {
       me = 0;
       readerState = 0;
+      sessionRefresh = 0;
       jwks = 0;
     },
     snapshot(): TrackedRequests {
-      return { me, readerState, jwks };
+      return { me, readerState, sessionRefresh, jwks };
     },
   };
 }
@@ -288,6 +292,7 @@ export default {
     }
     assert(ready, 'Worker readiness within 60 seconds');
     phase = 'bundle shipped client';
+    console.info('Consumer browser phase: bundle shipped client');
     const bundlePath = join(state, 'consumer-client.js');
     await exec(join(root, 'node_modules', 'esbuild', 'bin', 'esbuild'), [
       join(root, 'src', 'features', 'identity', 'consumer-client', 'index.ts'),
@@ -372,7 +377,7 @@ export default {
     tracker.watch(page);
     const googleResponseStatuses: string[] = [];
     page.on('request', (request) => {
-      if (new URL(request.url()).pathname !== '/v1/auth/google/login') return;
+      if (new URL(request.url()).pathname !== '/v1/auth/google/session') return;
       const payloadShape = (() => {
         try {
           const payload = asRecord(request.postDataJSON());
@@ -405,6 +410,8 @@ export default {
     });
 
     phase = 'register and login';
+
+    console.info('Consumer browser phase: register and login');
     const email = 'fixture-reader@example.com';
     const password = 'Isolated-consumer-credential-41';
     await page.goto(`${base}${DOC_A}`);
@@ -439,6 +446,8 @@ export default {
     assert(typeof loginRecord.expiresAt === 'number', 'Reader State carries expiry');
 
     phase = 'fake GIS button and One Tap share Reader login callback';
+
+    console.info('Consumer browser phase: fake GIS button and One Tap share Reader login callback');
     const registrationValue = asRecord(asRecord(registered)?.value);
     assert(typeof registrationValue?.id === 'string', 'registered Reader id available to fixture');
     const linkedFixture = await http('/__fixture/link-google', {
@@ -449,6 +458,10 @@ export default {
     assert(linkedFixture.ok, 'test fixture links only the synthetic Google subject');
 
     phase = 'explicit Google link is bound to the live Reader session';
+
+    console.info(
+      'Consumer browser phase: explicit Google link is bound to the live Reader session',
+    );
     const explicitLinkResult = await browserJson(
       page,
       `
@@ -568,6 +581,7 @@ export default {
     await runFakeGisEntryPoint('button');
     await runFakeGisEntryPoint('one-tap');
     phase = 'Workspace GIS auto-links the locally verified Reader';
+    console.info('Consumer browser phase: Workspace GIS auto-links the locally verified Reader');
     const workspaceEmail = 'browser-workspace-reader@workspace.example';
     const workspacePassword = 'Isolated-workspace-credential-42';
     const workspaceRegistered = await browserJson(
@@ -661,6 +675,10 @@ export default {
     );
 
     phase = 'valid Reader State navigation performs zero identity calls';
+
+    console.info(
+      'Consumer browser phase: valid Reader State navigation performs zero identity calls',
+    );
     tracker.reset();
     await page.goto(`${base}${DOC_B}`);
     await installClient(page, bundle);
@@ -697,6 +715,8 @@ export default {
     assert(tracker.snapshot().jwks === 0, 'cached keys shared across documents');
 
     phase = 'concurrent consumers renew exactly once after expiry';
+
+    console.info('Consumer browser phase: concurrent consumers renew exactly once after expiry');
     await browserJson(
       page,
       outcomeOf(`
@@ -720,6 +740,8 @@ export default {
     assert(tracker.snapshot().me === 0, 'renewal performs no /me call');
 
     phase = 'invalid signature is discarded without renewal';
+
+    console.info('Consumer browser phase: invalid signature is discarded without renewal');
     tracker.reset();
     await browserJson(
       page,
@@ -741,6 +763,8 @@ export default {
     assert(tracker.snapshot().readerState === 0, 'no renewal for invalid Reader State');
 
     phase = 'second user replaces previous state live in an open tab';
+
+    console.info('Consumer browser phase: second user replaces previous state live in an open tab');
     const restoredBeforeReplacement = await browserJson(
       page,
       outcomeOf('client.refreshReaderState()'),
@@ -830,6 +854,10 @@ export default {
     );
 
     phase = 'manual refresh propagates live to an already-current tab';
+
+    console.info(
+      'Consumer browser phase: manual refresh propagates live to an already-current tab',
+    );
     await browserJson(
       second,
       'window.__manualRefreshIssuedAt = undefined; client.observeReaderState((state) => { if (state !== null) window.__manualRefreshIssuedAt = state.issuedAt; }); return null;',
@@ -851,6 +879,10 @@ export default {
     );
 
     phase = 'newer cross-tab login wins over an older delayed refresh';
+
+    console.info(
+      'Consumer browser phase: newer cross-tab login wins over an older delayed refresh',
+    );
     let releaseDelayedRefresh: () => void = () => undefined;
     let delayedRefreshReady: () => void = () => undefined;
     const delayedRefreshBlocked = new Promise<void>((resolve) => {
@@ -859,6 +891,20 @@ export default {
     const delayedRefreshResponse = new Promise<void>((resolve) => {
       delayedRefreshReady = resolve;
     });
+    const olderTabLogin = await browserJson(
+      second,
+      outcomeOf(`client.login({ email: '${email}', password: '${password}' })`),
+    );
+    assert(asRecord(olderTabLogin)?.ok === true, 'older tab has a live Reader credential');
+    await browserJson(
+      second,
+      `(() => {
+        const key = ConsumerClient.readerStateStorageKey({ service: window.location.origin, issuer: window.__cfg.issuer, audience: window.__cfg.audience });
+        const stored = JSON.parse(window.localStorage.getItem(key));
+        window.__clockOffset = stored.expiresAt - Math.floor(Date.now() / 1000) + 1;
+        return stored.expiresAt;
+      })()`,
+    );
     await second.route('**/v1/auth/reader-state', async (route) => {
       const response = await route.fetch();
       delayedRefreshReady();
@@ -867,7 +913,17 @@ export default {
     });
     await browserJson(second, 'window.__blockReaderStateEvents(); return null;');
     const delayedRefresh = browserJson(second, outcomeOf('client.refreshReaderState()'));
-    await delayedRefreshResponse;
+    const refreshRace = await Promise.race([
+      delayedRefreshResponse.then(() => ({ kind: 'request' as const })),
+      delayedRefresh.then((value) => ({ kind: 'completed' as const, value })),
+      pause(15_000).then(() => ({ kind: 'timeout' as const })),
+    ]);
+    if (refreshRace.kind !== 'request') {
+      const outcome = asRecord(refreshRace.kind === 'completed' ? refreshRace.value : null);
+      throw new Error(
+        `Expected refresh request; observed ${refreshRace.kind} (ok=${String(outcome?.ok)}, code=${String(outcome?.code)})`,
+      );
+    }
     const newerCrossTabLogin = await browserJson(
       page,
       outcomeOf(`client.login({ email: '${email}', password: '${password}' })`),
@@ -896,6 +952,8 @@ export default {
     );
 
     phase = 'newer replacement wins over a delayed login response';
+
+    console.info('Consumer browser phase: newer replacement wins over a delayed login response');
     let releaseDelayedReplacementLogin: () => void = () => undefined;
     let delayedReplacementLoginReady: () => void = () => undefined;
     const delayedReplacementLoginBlocked = new Promise<void>((resolve) => {
@@ -904,7 +962,7 @@ export default {
     const delayedReplacementLoginResponse = new Promise<void>((resolve) => {
       delayedReplacementLoginReady = resolve;
     });
-    await page.route('**/v1/auth/login', async (route) => {
+    await page.route('**/v1/auth/reader-session/login', async (route) => {
       const response = await route.fetch();
       delayedReplacementLoginReady();
       await delayedReplacementLoginBlocked;
@@ -924,7 +982,7 @@ export default {
     await delayedReplacementLogin;
     const newerLoginOutcome = await newerLogin;
     assert(asRecord(newerLoginOutcome)?.ok === true, 'newer replacement login succeeds');
-    await page.unroute('**/v1/auth/login');
+    await page.unroute('**/v1/auth/reader-session/login');
     const replacementAfterDelayedLogin = await browserJson(
       second,
       outcomeOf('client.refreshReaderState()'),
@@ -935,6 +993,8 @@ export default {
     );
 
     phase = 'logout wins over a delayed login response';
+
+    console.info('Consumer browser phase: logout wins over a delayed login response');
     let releaseDelayedLogoutLogin: () => void = () => undefined;
     let delayedLogoutLoginReady: () => void = () => undefined;
     const delayedLogoutLoginBlocked = new Promise<void>((resolve) => {
@@ -943,7 +1003,7 @@ export default {
     const delayedLogoutLoginResponse = new Promise<void>((resolve) => {
       delayedLogoutLoginReady = resolve;
     });
-    await page.route('**/v1/auth/login', async (route) => {
+    await page.route('**/v1/auth/reader-session/login', async (route) => {
       const response = await route.fetch();
       delayedLogoutLoginReady();
       await delayedLogoutLoginBlocked;
@@ -960,7 +1020,7 @@ export default {
     await delayedLogoutLogin;
     const laterLogoutOutcome = await laterLogout;
     assert(asRecord(laterLogoutOutcome)?.ok === true, 'later logout succeeds');
-    await page.unroute('**/v1/auth/login');
+    await page.unroute('**/v1/auth/reader-session/login');
     const localStateAfterDelayedLoginLogout = await browserJson(
       second,
       outcomeOf(`
@@ -995,6 +1055,10 @@ export default {
     assert(asRecord(restoreReplacement)?.ok === true, 'restore replacement after ordering tests');
 
     phase = 'refresh after logout marker cannot survive delayed server sign-out';
+
+    console.info(
+      'Consumer browser phase: refresh after logout marker cannot survive delayed server sign-out',
+    );
     await browserJson(
       second,
       'window.__logoutRaceStates = []; client.observeReaderState((state) => { window.__logoutRaceStates.push(state?.subject ?? null); }); return null;',
@@ -1007,7 +1071,7 @@ export default {
     const delayedSignOutRequest = new Promise<void>((resolve) => {
       delayedSignOutReady = resolve;
     });
-    await page.route('**/v1/auth/sign-out', async (route) => {
+    await page.route('**/v1/auth/reader-session/logout', async (route) => {
       delayedSignOutReady();
       await delayedSignOutBlocked;
       await route.continue();
@@ -1030,7 +1094,7 @@ export default {
     releaseDelayedSignOut();
     const delayedSignOutOutcome = await delayedSignOut;
     assert(asRecord(delayedSignOutOutcome)?.ok === true, 'delayed server sign-out succeeds');
-    await page.unroute('**/v1/auth/sign-out');
+    await page.unroute('**/v1/auth/reader-session/logout');
     await second.waitForFunction(() => {
       const states = (globalThis as Record<string, unknown>).__logoutRaceStates;
       return states instanceof Array && states.at(-1) === null;
@@ -1063,6 +1127,10 @@ export default {
     );
 
     phase = 'unavailable JWKS refresh recovers without credentialed renewal';
+
+    console.info(
+      'Consumer browser phase: unavailable JWKS refresh recovers without credentialed renewal',
+    );
     await browserJson(
       page,
       outcomeOf(`
@@ -1100,15 +1168,18 @@ export default {
     await browserJson(page, outcomeOf('(() => { window.__clockOffset = 0; return true; })()'));
 
     phase = 'lost renewal session clears expired authentication';
-    await context.clearCookies();
+
+    console.info('Consumer browser phase: lost renewal session clears expired authentication');
     await browserJson(
       page,
       outcomeOf(`
         (() => {
            const key = ConsumerClient.readerStateStorageKey({ service: window.location.origin, issuer: window.__cfg.issuer, audience: window.__cfg.audience });
            const stored = JSON.parse(window.localStorage.getItem(key));
-          window.__clockOffset = stored.expiresAt - Math.floor(Date.now() / 1000) + 1;
-          return true;
+           const renewalKey = 'usp.reader-session.v1.renewal.' + encodeURIComponent(window.location.origin) + '.' + encodeURIComponent(window.__cfg.issuer) + '.' + encodeURIComponent(window.__cfg.audience);
+           window.sessionStorage.setItem(renewalKey, '');
+           window.__clockOffset = stored.expiresAt - Math.floor(Date.now() / 1000) + 1;
+           return true;
         })()
       `),
     );
@@ -1118,22 +1189,19 @@ export default {
       asRecord(revoked)?.ok === true && asRecord(revoked)?.value === null,
       'denied renewal resolves anonymous',
     );
-    assert(tracker.snapshot().readerState === 1, 'one denied renewal attempt');
-    const cleared = await browserJson(
-      page,
-      outcomeOf(`
-        (() => {
-           const key = ConsumerClient.readerStateStorageKey({ service: window.location.origin, issuer: window.__cfg.issuer, audience: window.__cfg.audience });
-           return window.localStorage.getItem(key);
-        })()
-      `),
-    );
     assert(
-      asRecord(cleared)?.ok === true && asRecord(cleared)?.value === null,
-      'stale storage cannot resurrect the prior user',
+      tracker.snapshot().sessionRefresh === 1 && tracker.snapshot().readerState === 0,
+      'one denied renewal credential attempt before Reader State issuance',
+    );
+    const staleRead = await browserJson(page, outcomeOf('client.getSnapshot()'));
+    assert(
+      asRecord(staleRead)?.ok === true && asRecord(staleRead)?.value === null,
+      'expired presentation state cannot resurrect the prior user without renewal credentials',
     );
 
     phase = 'service and network failure yield unavailable';
+
+    console.info('Consumer browser phase: service and network failure yield unavailable');
     await page.goto(`${base}${DOC_B}`);
     await installClient(page, bundle);
     const relogin = await browserJson(
@@ -1170,6 +1238,8 @@ export default {
     await page.unroute('**/v1/auth/reader-state');
 
     phase = 'separate deployment stays isolated';
+
+    console.info('Consumer browser phase: separate deployment stays isolated');
     tracker.reset();
     const foreign = await browserJson(
       page,
@@ -1191,6 +1261,10 @@ export default {
     );
 
     phase = 'logout propagates credential-free to the open second tab';
+
+    console.info(
+      'Consumer browser phase: logout propagates credential-free to the open second tab',
+    );
     secondTracker.reset();
     await browserJson(
       second,
@@ -1211,12 +1285,14 @@ export default {
     );
 
     phase = 'failed server logout stays visible';
+
+    console.info('Consumer browser phase: failed server logout stays visible');
     const finalLogin = await browserJson(
       page,
       outcomeOf(`client.login({ email: '${otherEmail}', password: '${password}' })`),
     );
     assert(asRecord(finalLogin)?.ok === true, 'login again for logout-failure coverage');
-    await page.route('**/v1/auth/sign-out', (route) =>
+    await page.route('**/v1/auth/reader-session/logout', (route) =>
       route.fulfill({
         status: 500,
         contentType: 'application/problem+json',
@@ -1236,9 +1312,13 @@ export default {
         asRecord(stateAfterFailedLogout)?.value === null,
       'failed server logout still owns final cross-tab local clear',
     );
-    await page.unroute('**/v1/auth/sign-out');
+    await page.unroute('**/v1/auth/reader-session/logout');
 
     phase = 'unsupported browser auth mutations fail closed after local logout';
+
+    console.info(
+      'Consumer browser phase: unsupported browser auth mutations fail closed after local logout',
+    );
     const unsupported = await context.newPage();
     await unsupported.goto(`${base}${DOC_A}`);
     await installClient(unsupported, bundle);
@@ -1251,7 +1331,7 @@ export default {
         const originalFetch = window.fetch;
         window.fetch = async (input, init) => {
           const path = new URL(input instanceof Request ? input.url : input, window.location.href).pathname;
-          if (path === '/v1/auth/login' || path === '/v1/auth/sign-out') requests.push(path);
+          if (path === '/v1/auth/reader-session/login' || path === '/v1/auth/reader-session/logout') requests.push(path);
           return originalFetch(input, init);
         };
         const makeStore = () => {
@@ -1321,6 +1401,9 @@ export default {
           readerStateStore: runtimeStorage,
           broadcast: null,
         });
+        const unsupportedRequests = [...requests];
+        requests.length = 0;
+        const runtimeLogin = await (async () => { ${outcomeOf(`runtimeClient.login({ email: '${otherEmail}', password: '${password}' })`)} })();
         const runtimeInitialRefresh = await (async () => { ${outcomeOf('runtimeClient.refreshReaderState()')} })();
         runtimeStorageFailure = true;
         const runtimeRefresh = await (async () => { ${outcomeOf('runtimeClient.refreshReaderState()')} })();
@@ -1328,7 +1411,7 @@ export default {
         Object.defineProperty(navigator, 'locks', { configurable: true, value: originalLocks });
         Object.defineProperty(window, 'localStorage', { configurable: true, value: originalStorage });
         window.fetch = originalFetch;
-        return { outcomes, requests, runtimeInitialRefresh, runtimeRefresh, runtimeLogout };
+        return { outcomes, requests: unsupportedRequests, runtimeLogin, runtimeInitialRefresh, runtimeRefresh, runtimeLogout };
       `,
     );
     const unsupportedRecord = asRecord(asRecord(unsupportedOutcomes)?.outcomes);
@@ -1359,6 +1442,10 @@ export default {
       'unsupported browser performs no login or server sign-out mutation',
     );
     assert(
+      asRecord(asRecord(unsupportedOutcomes)?.runtimeLogin)?.ok === true,
+      'runtime storage scenario establishes a live Reader session before refresh',
+    );
+    assert(
       asRecord(unsupportedOutcomes)?.runtimeInitialRefresh !== undefined &&
         asRecord(asRecord(unsupportedOutcomes)?.runtimeInitialRefresh)?.ok === true,
       'runtime storage scenario constructs and refreshes successfully before failure',
@@ -1373,6 +1460,8 @@ export default {
     );
 
     phase = 'cross-tab logout storage failure stays contained';
+
+    console.info('Consumer browser phase: cross-tab logout storage failure stays contained');
     await browserJson(
       page,
       outcomeOf(`client.login({ email: '${otherEmail}', password: '${password}' })`),
@@ -1462,6 +1551,15 @@ export default {
       // response bodies or tokens are inspected here.
       console.info('Consumer browser state:', summary.slice(0, 500));
     }
+    const failure = cause instanceof Error ? (cause.message.split('\n', 1)[0] ?? '') : '';
+    const boundedFailure = failure.startsWith('Timed out waiting for ')
+      ? failure
+      : failure.startsWith('Expected refresh request; observed ')
+        ? failure
+        : failure.startsWith('Consumer browser assertion: ')
+          ? failure
+          : 'unclassified browser or transport failure';
+    console.error(`Consumer browser acceptance failed during phase: ${phase} (${boundedFailure})`);
     throw new Error(`Consumer browser acceptance failed during ${phase}`, { cause });
   } finally {
     try {

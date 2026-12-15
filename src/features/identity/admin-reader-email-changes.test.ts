@@ -43,7 +43,11 @@ async function post(
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        ...(cookie === undefined ? {} : { cookie }),
+        ...(cookie === undefined
+          ? {}
+          : !cookie.includes('=') && cookie.split('.').length === 3
+            ? { authorization: `Bearer ${cookie}` }
+            : { cookie }),
         ...headers,
       },
       body: JSON.stringify(body),
@@ -56,7 +60,15 @@ async function post(
 async function get(path: string, cookie?: string) {
   return app.request(
     path,
-    { method: 'GET', headers: cookie === undefined ? {} : { cookie } },
+    {
+      method: 'GET',
+      headers:
+        cookie === undefined
+          ? {}
+          : !cookie.includes('=') && cookie.split('.').length === 3
+            ? { authorization: `Bearer ${cookie}` }
+            : { cookie },
+    },
     testEnv(),
     executionContext,
   );
@@ -69,16 +81,24 @@ async function del(
 ): Promise<Response> {
   return app.request(
     path,
-    { method: 'DELETE', headers: { cookie, ...headers } },
+    {
+      method: 'DELETE',
+      headers: {
+        ...(!cookie.includes('=') && cookie.split('.').length === 3
+          ? { authorization: `Bearer ${cookie}` }
+          : { cookie }),
+        ...headers,
+      },
+    },
     testEnv(),
     executionContext,
   );
 }
 
-function sessionCookieFrom(response: Response): string {
-  const pair = response.headers.get('set-cookie')?.split(';')[0]?.trim();
-  if (pair === undefined || pair.length === 0) throw new Error('Expected a session cookie.');
-  return pair;
+async function sessionCookieFrom(response: Response): Promise<string> {
+  const body = (await response.json()) as { readonly accessToken?: string };
+  if (body.accessToken === undefined) throw new Error('Expected a Reader access token.');
+  return body.accessToken;
 }
 
 function verificationToken(): string {
@@ -114,9 +134,12 @@ async function registerVerifiedReader(email = 'original-reader@example.com'): Pr
   const body = (await registration.json()) as { id: string };
   expect((await post('/v1/auth/request-verification', { email })).status).toBe(202);
   expect((await post('/v1/auth/verify-email', { token: verificationToken() })).status).toBe(200);
-  const login = await post('/v1/auth/login', { email, password: 'Correct-horse-42' });
+  const login = await post('/v1/auth/reader-session/login', {
+    email,
+    password: 'Correct-horse-42',
+  });
   expect(login.status).toBe(200);
-  return { id: body.id, cookie: sessionCookieFrom(login) };
+  return { id: body.id, cookie: await sessionCookieFrom(login) };
 }
 
 beforeAll(async () => {
@@ -366,7 +389,7 @@ describe('Reader administrative email-change workflow', () => {
     expect(staleToken.status).toBe(400);
     expect(staleToken.headers.get('cache-control')).toBe('no-store');
     expect(await staleToken.json()).toMatchObject({ code: 'verification-invalid' });
-    const secondSession = await post('/v1/auth/login', {
+    const secondSession = await post('/v1/auth/reader-session/login', {
       email: 'original-reader@example.com',
       password: 'Correct-horse-42',
     });
@@ -446,7 +469,7 @@ describe('Reader administrative email-change workflow', () => {
     expect(updatedAt).toBeGreaterThan(Date.now() - 60_000);
     expect(updatedAt).toBeLessThanOrEqual(Date.now());
     expect((await get('/v1/me', reader.cookie)).status).toBe(401);
-    const secondCookie = sessionCookieFrom(secondSession);
+    const secondCookie = await sessionCookieFrom(secondSession);
     expect((await get('/v1/me', secondCookie)).status).toBe(401);
     const completedWorkflow = await workerEnv.DB.prepare(
       'SELECT state, creator_id FROM reader_email_change_workflow WHERE id = ?',
