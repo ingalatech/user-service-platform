@@ -23,7 +23,15 @@ describe('release environment files', () => {
     expect(production.filesBucketName).toBeUndefined();
     expect(sandbox.applicationConfig.SMTP_HOST).toBe('smtp.gmail.com');
     expect(production.applicationConfig.SMTP_HOST).toBe('smtp.gmail.com');
-    expect(sandbox.applicationConfig.AUTH_GOOGLE_REDIRECT_ENABLED).toBe('false');
+    expect(sandbox.applicationConfig.AUTH_GOOGLE_REDIRECT_ENABLED).toBe('true');
+    expect(sandbox.applicationConfig.AUTH_GOOGLE_REDIRECT_URI).toBe(
+      `${sandbox.workerUrl}/v1/auth/google/callback`,
+    );
+    expect(JSON.parse(sandbox.applicationConfig.AUTH_GOOGLE_CONSUMER_REDIRECTS)).toEqual({
+      'https://rch-rugbychampagneweb-sandbox.rch-evolucion.workers.dev':
+        'https://rch-rugbychampagneweb-sandbox.rch-evolucion.workers.dev/ingresar/google/finalizar',
+      'http://localhost:4321': 'http://localhost:4321/ingresar/google/finalizar',
+    });
     expect(production.applicationConfig.AUTH_GOOGLE_REDIRECT_ENABLED).toBe('false');
     expect(sandbox.applicationConfig.AUTH_MAIL_ALLOWLIST).toBe(
       'ingaladev@gmail.com,cronistadev@gmail.com,jonatangarbuyo@gmail.com,@ingalatech.com,@yopmail.com',
